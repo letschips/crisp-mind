@@ -269,12 +269,12 @@ async function verifyLicenseCode(licenseCode, targetPluginId = "crisp-mind", app
         if (isAuthDenial) {
           return {
             valid: false,
-            reason: cloudResult?.reason || t("授权已被服务端拒绝或设备数已达上限", "License rejected by the server or device limit reached")
+            reason: t(cloudResult?.reason ?? "", cloudResult?.reasonEn ?? cloudResult?.reason ?? "") || t("授权已被服务端拒绝或设备数已达上限", "License rejected by the server or device limit reached")
           };
         }
 
         if (res.status === 200 && cloudResult && cloudResult.valid === true) {
-          return { valid: true, payload, message: cloudResult.message, source: "online" };
+          return { valid: true, payload, message: (t(cloudResult.message ?? "", cloudResult.messageEn ?? cloudResult.message ?? "") || cloudResult.message), source: "online" };
         }
       }
     } catch (netErr) {
