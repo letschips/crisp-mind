@@ -6,6 +6,17 @@
 const obsidian = require("obsidian");
 const { Plugin, TextFileView, MarkdownView, Setting, PluginSettingTab, Notice, TFile, Modal, FuzzySuggestModal, setIcon, Menu, requestUrl, MarkdownRenderer, Component } = obsidian;
 
+// 界面语言跟随 Obsidian：中文（含繁体）显示中文，其他语言显示英文；读不到（测试）时用中文。
+const UI_ZH = (() => {
+  try {
+    if (typeof obsidian.getLanguage === "function") return /^zh\b/i.test(obsidian.getLanguage() || "en");
+    return /^zh\b/i.test(window.localStorage.getItem("language") || "en");
+  } catch (_) {
+    return true;
+  }
+})();
+const t = (zh, en) => (UI_ZH ? zh : en);
+
 // Obsidian's Plugin.loadData() returns null for a missing data.json but undefined when the file exists
 // and cannot be read or parsed (sync conflict, interrupted write), and Plugin.saveData() swallows write
 // errors. These helpers keep such a file from being overwritten by defaults and make lost writes visible.
@@ -175,11 +186,11 @@ async function verifyLicenseCode(licenseCode, targetPluginId = "crisp-mind", app
   }
   const trimmed = normalizeLicenseCode(licenseCode);
   if (!trimmed || !trimmed.includes(".")) {
-    return { valid: false, reason: "授权码格式无效（须包含 payload 与签名）" };
+    return { valid: false, reason: t("授权码格式无效（须包含 payload 与签名）", "Invalid license key format (payload and signature required)") };
   }
   const parts = trimmed.split(".");
   if (parts.length !== 2) {
-    return { valid: false, reason: "授权码分段无效" };
+    return { valid: false, reason: t("授权码分段无效", "Invalid license key segments") };
   }
   const [payloadB64, sigB64] = parts;
   try {
@@ -187,44 +198,44 @@ async function verifyLicenseCode(licenseCode, targetPluginId = "crisp-mind", app
     try {
       payloadJson = new TextDecoder().decode(base64UrlToUint8Array(payloadB64));
     } catch (e) {
-      return { valid: false, reason: "无法解码授权载荷" };
+      return { valid: false, reason: t("无法解码授权载荷", "Cannot decode license payload") };
     }
     const payload = JSON.parse(payloadJson);
     if (!payload || typeof payload !== "object") {
-      return { valid: false, reason: "授权载荷数据结构无效" };
+      return { valid: false, reason: t("授权载荷数据结构无效", "Invalid license payload structure") };
     }
     if (!CRISP_LICENSE_PRODUCTS.includes(payload.product)) {
-      return { valid: false, reason: "授权码不属于 Crisp 系列插件" };
+      return { valid: false, reason: t("授权码不属于 Crisp 系列插件", "This license key is not for a Crisp plugin") };
     }
     const features = Array.isArray(payload.features) ? payload.features : [];
     if (!features.includes("all") && !features.includes(targetPluginId)) {
-      return { valid: false, reason: `该授权码未包含 ${targetPluginId} 权限` };
+      return { valid: false, reason: t(`该授权码未包含 ${targetPluginId} 权限`, `This license key does not include ${targetPluginId}`) };
     }
     if (payload.expiresAt) {
       const expiresAt = new Date(payload.expiresAt).getTime();
       if (!Number.isFinite(expiresAt)) {
-        return { valid: false, reason: "授权到期时间无效" };
+        return { valid: false, reason: t("授权到期时间无效", "Invalid license expiry date") };
       }
       if (expiresAt < Date.now()) {
-        return { valid: false, reason: `授权已于 ${String(payload.expiresAt).split("T")[0]} 到期` };
+        return { valid: false, reason: t(`授权已于 ${String(payload.expiresAt).split("T")[0]} 到期`, `License expired on ${String(payload.expiresAt).split("T")[0]}`) };
       }
     }
 
     const subtle = mindSubtle(windowObj);
     if (!subtle || !(await mindSubtleTrusted(subtle))) {
-      return { valid: false, reason: "当前环境无法验证签名" };
+      return { valid: false, reason: t("当前环境无法验证签名", "Cannot verify the signature in this environment") };
     }
     const key = await subtle.importKey("spki", mindPublicKeyDer().buffer, { name: "Ed25519" }, false, ["verify"]);
     const payloadBytes = new TextEncoder().encode(payloadB64);
     const sigBytes = base64UrlToUint8Array(sigB64);
     const verified = await subtle.verify({ name: "Ed25519" }, key, sigBytes, payloadBytes);
-    if (verified !== true) return { valid: false, reason: "授权签名无效或伪造" };
+    if (verified !== true) return { valid: false, reason: t("授权签名无效或伪造", "Invalid or forged license signature") };
 
     // Inheritance scans several candidate codes, so it must not trigger one device check per
     // candidate. Local-only mode stops after the cryptographic checks; the license finally
     // adopted still goes through the online device check via validateCurrentLicense().
     if (options.online === false) {
-      return { valid: true, payload, message: "本地签名校验通过", source: "local" };
+      return { valid: true, payload, message: t("本地签名校验通过", "Local signature check passed"), source: "local" };
     }
 
     try {
@@ -258,7 +269,7 @@ async function verifyLicenseCode(licenseCode, targetPluginId = "crisp-mind", app
         if (isAuthDenial) {
           return {
             valid: false,
-            reason: cloudResult?.reason || "授权已被服务端拒绝或设备数已达上限"
+            reason: cloudResult?.reason || t("授权已被服务端拒绝或设备数已达上限", "License rejected by the server or device limit reached")
           };
         }
 
@@ -268,12 +279,12 @@ async function verifyLicenseCode(licenseCode, targetPluginId = "crisp-mind", app
       }
     } catch (netErr) {
       // Offline fallback
-      return { valid: true, payload, message: "离线验证成功", source: "offline" };
+      return { valid: true, payload, message: t("离线验证成功", "Offline verification succeeded"), source: "offline" };
     }
 
-    return { valid: true, payload, message: "离线验证成功", source: "offline" };
+    return { valid: true, payload, message: t("离线验证成功", "Offline verification succeeded"), source: "offline" };
   } catch (e) {
-    return { valid: false, reason: e.message || "验证异常" };
+    return { valid: false, reason: e.message || t("验证异常", "Verification error") };
   }
 }
 
@@ -291,7 +302,7 @@ function mindLicenseActive(manager) {
   const now = (MIND_LICENSE_CLOCK.get(manager) || Date.now)();
   if (expiry === undefined || now < expiry) return true;
   MIND_LICENSE_STATE.set(manager, false);
-  manager.status = { valid: false, reason: "授权已到期" };
+  manager.status = { valid: false, reason: t("授权已到期", "License expired") };
   setTimeout(() => MIND_LICENSE_LISTENER.get(manager)?.(false), 0);
   return false;
 }
@@ -303,9 +314,9 @@ function mindEntitled(plugin) {
 }
 
 /** Notice + settings when locked; used by the plugin and its views instead of overridable methods. */
-function mindRequire(plugin, feature = "此功能") {
+function mindRequire(plugin, feature = t("此功能", "This feature")) {
   if (mindEntitled(plugin)) return true;
-  new Notice(`🔒 ${feature}需要激活 Crisp Mind，已为你打开授权设置。`);
+  new Notice(t(`🔒 ${feature}需要激活 Crisp Mind，已为你打开授权设置。`, `🔒 ${feature} requires Crisp Mind to be activated. Opened license settings for you.`));
   try {
     plugin?.app?.setting?.open?.();
     plugin?.app?.setting?.openTabById?.("crisp-mind");
@@ -333,7 +344,7 @@ function applyMindLicenseResult(manager, result) {
   if (Number.isFinite(expiry)) MIND_LICENSE_EXPIRY.set(manager, expiry); else MIND_LICENSE_EXPIRY.delete(manager);
   manager.status = valid
     ? { valid: true, payload: result.payload, source: result.source || "offline" }
-    : { valid: false, reason: result?.reason || "授权码无效" };
+    : { valid: false, reason: result?.reason || t("授权码无效", "Invalid license key") };
   const now = mindLicenseActive(manager);
   if (was !== now) MIND_LICENSE_LISTENER.get(manager)?.(now);
   return manager.status;
@@ -345,7 +356,7 @@ class CrispMindLicenseManager {
   constructor(app, settings) {
     this.app = app;
     this.settings = settings;
-    this.status = { valid: false, reason: "尚未激活" };
+    this.status = { valid: false, reason: t("尚未激活", "Not activated") };
     this.checkId = 0;
     MIND_LICENSE_STATE.set(this, false);
   }
@@ -361,7 +372,7 @@ class CrispMindLicenseManager {
   async validateCurrentLicense(options = {}) {
     const id = ++this.checkId;
     const code = normalizeLicenseCode(this.settings?.licenseCode);
-    const result = code ? await verifyLicenseCode(code, "crisp-mind", this.app, null, options) : { valid: false, reason: "未输入授权码" };
+    const result = code ? await verifyLicenseCode(code, "crisp-mind", this.app, null, options) : { valid: false, reason: t("未输入授权码", "No license key entered") };
     if (id !== this.checkId) return this.status;
     if (result.valid && result.source === "online" && this.settings) this.settings.licenseLastOnlineAt = Date.now();
     return applyMindLicenseResult(this, result);
@@ -370,20 +381,20 @@ class CrispMindLicenseManager {
   async activate(code) {
     const id = ++this.checkId;
     const trimmed = normalizeLicenseCode(code);
-    const result = trimmed ? await verifyLicenseCode(trimmed, "crisp-mind", this.app) : { valid: false, reason: "授权码为空" };
+    const result = trimmed ? await verifyLicenseCode(trimmed, "crisp-mind", this.app) : { valid: false, reason: t("授权码为空", "License key is empty") };
     if (id !== this.checkId) return this.status;
     if (result.valid && this.settings) {
       this.settings.licenseCode = trimmed;
       this.settings.licenseLastOnlineAt = Date.now();
     }
-    if (!result.valid) result.reason = result.reason || "激活失败";
+    if (!result.valid) result.reason = result.reason || t("激活失败", "Activation failed");
     return applyMindLicenseResult(this, result);
   }
 
   clear() {
     this.checkId++;
     if (this.settings) this.settings.licenseCode = "";
-    applyMindLicenseResult(this, { valid: false, reason: "已清除授权" });
+    applyMindLicenseResult(this, { valid: false, reason: t("已清除授权", "License cleared") });
   }
 }
 
@@ -463,7 +474,7 @@ async function discoverVaultCrispLicense(app) {
     if (local.valid) return code;
     reasons.push(local.reason);
   }
-  lastInheritNote = `库内找到 ${candidates.length} 个 Crisp 授权，但均不可用于 Crisp Mind：${reasons[0]}。可在下方手动填写授权码。`;
+  lastInheritNote = t(`库内找到 ${candidates.length} 个 Crisp 授权，但均不可用于 Crisp Mind：${reasons[0]}。可在下方手动填写授权码。`, `Found ${candidates.length} Crisp license(s) in this vault, but none can be used for Crisp Mind: ${reasons[0]}. You can enter a license key manually below.`);
   return null;
 }
 
@@ -948,13 +959,13 @@ function normalizeMindLinkText(text, vaultName) {
   const prefix = source.match(/^\[[ xX]\]\s+/)?.[0] || "";
   const trimmed = source.slice(prefix.length);
   if (!/^obsidian:/i.test(trimmed)) return text;
-  let url; try { url = new URL(trimmed); } catch (_) { throw Error("Obsidian 地址格式不正确"); }
-  if (url.protocol !== "obsidian:" || url.hostname !== "open" || url.pathname && url.pathname !== "/") throw Error("仅支持 obsidian://open 笔记地址");
+  let url; try { url = new URL(trimmed); } catch (_) { throw Error(t("Obsidian 地址格式不正确", "Invalid Obsidian URL")); }
+  if (url.protocol !== "obsidian:" || url.hostname !== "open" || url.pathname && url.pathname !== "/") throw Error(t("仅支持 obsidian://open 笔记地址", "Only obsidian://open note URLs are supported"));
   const vault = url.searchParams.get("vault"), file = url.searchParams.get("file");
-  if (!file?.trim()) throw Error("地址中缺少 file 笔记路径");
-  if (vault && vaultName && vault !== vaultName) throw Error("此地址属于其他仓库，请使用当前仓库的笔记链接");
+  if (!file?.trim()) throw Error(t("地址中缺少 file 笔记路径", "The URL has no file (note path) parameter"));
+  if (vault && vaultName && vault !== vaultName) throw Error(t("此地址属于其他仓库，请使用当前仓库的笔记链接", "This URL belongs to another vault; use a note link from the current vault"));
   const target = file.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\.md(?=#|$)/i, "");
-  if (!target || /[\[\]|\r\n]/.test(target) || /(^|\/)\.\.(\/|$)/.test(target)) throw Error("笔记路径包含不支持的字符");
+  if (!target || /[\[\]|\r\n]/.test(target) || /(^|\/)\.\.(\/|$)/.test(target)) throw Error(t("笔记路径包含不支持的字符", "The note path contains unsupported characters"));
   const label = target.split("/").pop();
   return `${prefix}[[${target}|${label}]]`;
 }
@@ -1010,17 +1021,17 @@ function mindOutlineIsLossless(raw) {
 
 function inspectMindSource(raw) {
   const start = "<!-- CRISP-MIND-DATA-START -->", end = "<!-- CRISP-MIND-DATA-END -->";
-  if (!raw.includes(start) || !raw.includes(end)) return mindOutlineIsLossless(raw) ? null : "缺少导图数据块，已只读打开";
+  if (!raw.includes(start) || !raw.includes(end)) return mindOutlineIsLossless(raw) ? null : t("缺少导图数据块，已只读打开", "Mind map data block missing; opened read-only");
   const block = raw.slice(raw.indexOf(start) + start.length, raw.lastIndexOf(end));
   const match = block.match(/^\s*```crisp-mind\s*\n([\s\S]*?)\n```\s*$/);
-  if (!match) return "导图数据块损坏，已只读打开";
+  if (!match) return t("导图数据块损坏，已只读打开", "Mind map data block is corrupted; opened read-only");
   try {
     const data = JSON.parse(match[1]);
     const ids = new Set(); let count = 0;
     const visit = (n, depth = 0) => {
-      if (!n || typeof n !== "object" || Array.isArray(n) || !n.data || typeof n.data.text !== "string" || !n.data.text.trim() || typeof n.id !== "string" || !n.id || (n.children != null && !Array.isArray(n.children))) throw Error("节点数据损坏");
-      if (ids.has(n.id)) throw Error("节点 ID 重复");
-      if (++count > 10000 || depth > 200) throw Error("导图超过安全读取范围");
+      if (!n || typeof n !== "object" || Array.isArray(n) || !n.data || typeof n.data.text !== "string" || !n.data.text.trim() || typeof n.id !== "string" || !n.id || (n.children != null && !Array.isArray(n.children))) throw Error(t("节点数据损坏", "Corrupted node data"));
+      if (ids.has(n.id)) throw Error(t("节点 ID 重复", "Duplicate node ID"));
+      if (++count > 10000 || depth > 200) throw Error(t("导图超过安全读取范围", "Mind map exceeds the safe reading limit"));
       ids.add(n.id); (n.children || []).forEach(c => visit(c, depth + 1));
     };
     visit(data.root);
@@ -1034,10 +1045,10 @@ function inspectMindSource(raw) {
       if (node) walk(node, 0);
       return result.join("\n");
     };
-    if (flattenTexts(markdownOutlineToTree(body)) !== flattenTexts(data.root)) return "大纲与导图数据不一致，请保留原文并解决冲突";
-    if (raw.slice(raw.lastIndexOf(end) + end.length).trim()) return "导图末尾有附加正文，已只读保护";
+    if (flattenTexts(markdownOutlineToTree(body)) !== flattenTexts(data.root)) return t("大纲与导图数据不一致，请保留原文并解决冲突", "Outline and mind map data are out of sync; keep the original text and resolve the conflict");
+    if (raw.slice(raw.lastIndexOf(end) + end.length).trim()) return t("导图末尾有附加正文，已只读保护", "Extra text after the mind map data; protected as read-only");
     return null;
-  } catch (error) { return `导图数据损坏：${error.message}`; }
+  } catch (error) { return t(`导图数据损坏：${error.message}`, `Mind map data is corrupted: ${error.message}`); }
 }
 
 function tokenizeMindWikiLinks(text) {
@@ -2212,7 +2223,7 @@ class CrispMindCanvas {
     const canvasLabel = this.document.createElement("span");
     canvasLabel.id = generateUid();
     canvasLabel.className = "crisp-mind-accessible-label";
-    canvasLabel.textContent = "思维导图画布";
+    canvasLabel.textContent = t("思维导图画布", "Mind map canvas");
     this.container.appendChild(canvasLabel);
     this.container.setAttribute("role", "group");
     this.container.setAttribute("aria-labelledby", canvasLabel.id);
@@ -2372,7 +2383,7 @@ class CrispMindCanvas {
     if (!parent) return;
     const newNode = {
       id: generateUid(),
-      data: { text: "新节点" },
+      data: { text: t("新节点", "New topic") },
       children: []
     };
     if (!Array.isArray(parent.children)) parent.children = [];
@@ -2399,7 +2410,7 @@ class CrispMindCanvas {
     const idx = parent.children.findIndex((c) => c.id === nodeId);
     const newNode = {
       id: generateUid(),
-      data: { text: "同级节点" },
+      data: { text: t("同级节点", "Sibling topic") },
       children: []
     };
     parent.children.splice(idx + 1, 0, newNode);
@@ -3251,9 +3262,9 @@ class CrispMindCanvas {
       const fold = this.document.createElementNS("http://www.w3.org/2000/svg", "g");
       fold.setAttribute("data-collapse", node.id); fold.setAttribute("class", "crisp-mind-collapse");
       const progress = descendantTaskProgress;
-      const progressLabel = progress.total ? `，待办完成 ${progress.completed}/${progress.total}` : "";
+      const progressLabel = progress.total ? t(`，待办完成 ${progress.completed}/${progress.total}`, `, ${progress.completed}/${progress.total} tasks done`) : "";
       fold.setAttribute("role", "button");
-      fold.setAttribute("aria-label", `${!this.isNodeExpanded(node) ? `展开 ${node.children.length} 个子主题` : "折叠分支"}${progressLabel}`);
+      fold.setAttribute("aria-label", `${!this.isNodeExpanded(node) ? t(`展开 ${node.children.length} 个子主题`, `Expand ${node.children.length} child topic${node.children.length === 1 ? "" : "s"}`) : t("折叠分支", "Collapse branch")}${progressLabel}`);
 
       let foldX = node._w + 13, foldY = node._h / 2;
       if (this.layout === "organizationStructure") {
@@ -3289,7 +3300,7 @@ class CrispMindCanvas {
         fold.appendChild(indicator);
 
         const progressTitle = this.document.createElementNS("http://www.w3.org/2000/svg", "title");
-        progressTitle.textContent = `待办完成 ${progress.completed}/${progress.total}`;
+        progressTitle.textContent = t(`待办完成 ${progress.completed}/${progress.total}`, `${progress.completed}/${progress.total} tasks done`);
         fold.appendChild(progressTitle);
       }
 
@@ -3342,11 +3353,11 @@ class CrispMindCanvas {
       label.setAttribute("text-anchor", "middle"); label.setAttribute("dominant-baseline", "central");
       label.setAttribute("font-size", "12"); label.setAttribute("fill", this.theme.textColor || "#808080");
       label.setAttribute("opacity", "0.7");
-      label.textContent = "图片丢失 · 双击重新选择";
+      label.textContent = t("图片丢失 · 双击重新选择", "Image missing · double-click to choose again");
       wrap.append(rect, label);
     }
     const title = this.document.createElementNS(svgNS, "title");
-    title.textContent = source?.url ? `${path}\n双击查看大图` : `找不到 ${path}`;
+    title.textContent = source?.url ? `${path}\n${t("双击查看大图", "Double-click to view full size")}` : t(`找不到 ${path}`, `Not found: ${path}`);
     wrap.appendChild(title);
     // Double-clicking the picture opens it (or relinks it); the text below still edits the node.
     wrap.addEventListener("dblclick", e => {
@@ -3644,7 +3655,7 @@ class CrispMindCanvas {
       if (!bounds) continue;
       const color = summary.color || this.theme.accentColor || "#7c3aed";
       const side = (bounds.x + bounds.width / 2) < rootCenter ? "left" : "right";
-      const labelText = summary.label || `概要 · ${mindNodeLink(node.data?.text || "", this.options.vaultName)?.display || node.data?.text || "分支"}`;
+      const labelText = summary.label || `${t("概要", "Summary")} · ${mindNodeLink(node.data?.text || "", this.options.vaultName)?.display || node.data?.text || t("分支", "Branch")}`;
       const width = Math.max(112, Math.min(250, [...labelText].reduce((sum, char) => sum + (/[^\x00-\xff]/.test(char) ? 12 : 7), 0) + 34));
       const height = 32;
       const centerY = bounds.y + bounds.height / 2;
@@ -3749,8 +3760,8 @@ class CrispMindCanvas {
     };
     this.restoreEditorLabel = restoreLabel;
     this.options.onDeselect?.();
-    input.setAttribute("aria-label", "节点文本，⌘Enter 或 Ctrl+Enter 换行，Enter 确认");
-    input.title = "⌘Enter / Ctrl+Enter 换行 · Enter 确认 · Esc 取消";
+    input.setAttribute("aria-label", t("节点文本，⌘Enter 或 Ctrl+Enter 换行，Enter 确认", "Node text. ⌘Enter or Ctrl+Enter for a new line, Enter to confirm"));
+    input.title = t("⌘Enter / Ctrl+Enter 换行 · Enter 确认 · Esc 取消", "⌘Enter / Ctrl+Enter new line · Enter confirm · Esc cancel");
     this.editor = input;
     this.container.appendChild(input);
     this.resizeInlineEditor();
@@ -3889,7 +3900,7 @@ class CrispMindCanvas {
         if (this.options.onPasteImage && await this.pasteClipboardImage(id)) return;
         const text = await this.window.navigator.clipboard.readText();
         if (this.destroyed || this.editor) return;
-        if (!this.pasteBranchText(text, id || this.docData.root.id)) new Notice("没有可粘贴的节点，或内容超过限制");
+        if (!this.pasteBranchText(text, id || this.docData.root.id)) new Notice(t("没有可粘贴的节点，或内容超过限制", "Nothing to paste, or the content exceeds the limit"));
       } else {
         const text = this.copyBranchText(id); if (!text) return;
         const snapshot = this.clipboardBranchSnapshot;
@@ -3906,9 +3917,9 @@ class CrispMindCanvas {
             removed = !this.findNode(id);
           }
         }
-        new Notice(removed ? "分支已剪切，可撤销" : action === "cut" ? "分支已复制；原节点状态已变化或不可删除，未剪切" : "分支已复制，粘贴到其他导图可保留换行、样式与备注");
+        new Notice(removed ? t("分支已剪切，可撤销", "Branch cut; you can undo") : action === "cut" ? t("分支已复制；原节点状态已变化或不可删除，未剪切", "Branch copied; the original node changed or cannot be deleted, so it was not cut") : t("分支已复制，粘贴到其他导图可保留换行、样式与备注", "Branch copied; pasting into another mind map keeps line breaks, styles and notes"));
       }
-    } catch (error) { new Notice(`剪贴板操作失败：${error.message}`); }
+    } catch (error) { new Notice(t(`剪贴板操作失败：${error.message}`, `Clipboard action failed: ${error.message}`)); }
   }
 
   // A screenshot or a browser "Copy Image" has image data and no plain text. Copied Finder files
@@ -3917,7 +3928,7 @@ class CrispMindCanvas {
     // A copied image file wins over clipboard image data, which for Finder is only the file icon.
     const files = this.options.readClipboardImageFiles?.() || [];
     if (files.length && this.options.onPasteImageFiles) {
-      if (!id) { new Notice("先选中一个节点，再粘贴图片"); return true; }
+      if (!id) { new Notice(t("先选中一个节点，再粘贴图片", "Select a node before pasting an image")); return true; }
       await this.options.onPasteImageFiles(files, id);
       return true;
     }
@@ -3932,7 +3943,7 @@ class CrispMindCanvas {
       }
     } catch (_) { return false; }
     if (!blob || this.destroyed || this.editor) return false;
-    if (!id) { new Notice("先选中一个节点，再粘贴图片"); return true; }
+    if (!id) { new Notice(t("先选中一个节点，再粘贴图片", "Select a node before pasting an image")); return true; }
     await this.options.onPasteImage(blob, id);
     return true;
   }
@@ -3966,7 +3977,7 @@ class CrispMindCanvas {
         }
       }
       if (!this.dragHint) { this.dragHint = this.document.createElement("div"); this.dragHint.className = "crisp-mind-drag-hint"; this.container.appendChild(this.dragHint); }
-      this.dragHint.textContent = drag.target ? ({inside:"放入子主题",before:"插入前面",after:"插入后面"}[drag.placement]) + " · Esc 取消" : "拖到目标节点 · Esc 取消";
+      this.dragHint.textContent = drag.target ? ({inside:t("放入子主题", "Drop as child topic"),before:t("插入前面", "Insert before"),after:t("插入后面", "Insert after")}[drag.placement]) + t(" · Esc 取消", " · Esc to cancel") : t("拖到目标节点 · Esc 取消", "Drag to a target node · Esc to cancel");
       this.dragHint.style.display = "block";
       this.dragHint.style.left = `${Math.max(8, Math.min(this.container.clientWidth - 200, e.clientX - pane.left + 18))}px`;
       this.dragHint.style.top = `${Math.max(8, Math.min(this.container.clientHeight - 40, e.clientY - pane.top + 18))}px`;
@@ -4219,7 +4230,7 @@ class CrispMindEditView extends TextFileView {
   setViewData(data, clear) {
     if (this.pendingWrite === data) return;
     if (!clear && this.dirty && data !== this.originalData) {
-      this.setSaveState("外部修改冲突：本地草稿已保留，请另存副本", true);
+      this.setSaveState(t("外部修改冲突：本地草稿已保留，请另存副本", "External change conflict: local draft kept; save a copy"), true);
       return;
     }
     if (!clear && this.dirty && data === this.originalData) return;
@@ -4232,7 +4243,7 @@ class CrispMindEditView extends TextFileView {
     this.saveError = null;
     // Only drop content to empty document if JSON itself is corrupt/unsafe.
     // For non-destructive warnings (like outline mismatch or extra body), keep parsed mindDoc visible in read-only mode.
-    const isFatalCorrupt = this.sourceWarning && /损坏|超过安全/.test(this.sourceWarning);
+    const isFatalCorrupt = this.sourceWarning && /损坏|超过安全|corrupt|safe reading limit/i.test(this.sourceWarning);
     try {
       this.mindDoc = isFatalCorrupt ? parseMindMarkdown("") : parseMindMarkdown(data);
     } catch (_) {
@@ -4261,8 +4272,8 @@ class CrispMindEditView extends TextFileView {
       // The outline already points at the renamed file; write the JSON block to match.
       this.dirty = true;
       const msg = healedKind.hasImages && healedKind.hasLinks
-        ? "图片与链接已更新，正在同步导图"
-        : healedKind.hasLinks ? "链接已更新，正在同步导图" : "图片已改名，正在同步导图";
+        ? t("图片与链接已更新，正在同步导图", "Images and links updated; syncing the mind map")
+        : healedKind.hasLinks ? t("链接已更新，正在同步导图", "Links updated; syncing the mind map") : t("图片已改名，正在同步导图", "Image renamed; syncing the mind map");
       this.setSaveState(msg);
       this.requestSave();
     }
@@ -4352,28 +4363,28 @@ class CrispMindEditView extends TextFileView {
       if (!this.file || !this.dirty || this.readOnly || !this.mindDoc || !mindEntitled(this.plugin)) return;
       const file = this.file, doc = this.mindDoc;
       const output = assembleMindMarkdown(doc), expected = this.originalData;
-      if (output === expected) { this.dirty = false; this.setSaveState("已保存"); return; }
-      this.setSaveState("保存中…");
+      if (output === expected) { this.dirty = false; this.setSaveState(t("已保存", "Saved")); return; }
+      this.setSaveState(t("保存中…", "Saving…"));
       try {
         if (this.plugin.settings.autoBackup && this.lastSnapshotContent !== expected) {
           await this.writeSnapshot(expected, "before-save", file); this.lastSnapshotContent = expected;
         }
         this.pendingWrite = output;
         await this.app.vault.process(file, current => {
-          if (current !== expected && current !== output) throw new Error("文件已被其他编辑器修改；请另存副本");
+          if (current !== expected && current !== output) throw new Error(t("文件已被其他编辑器修改；请另存副本", "The file was changed by another editor; save a copy"));
           return output;
         });
         if (this.file !== file || this.mindDoc !== doc) return;
         this.originalData = output;
         this.data = output;
         this.dirty = assembleMindMarkdown(this.mindDoc) !== output;
-        this.setSaveState(this.dirty ? "待保存" : "已保存");
+        this.setSaveState(this.dirty ? t("待保存", "Unsaved changes") : t("已保存", "Saved"));
         if (this.dirty) this.requestSave();
       } catch (error) {
         let recovery = "";
-        try { await this.writeSnapshot(output, "unsaved-draft", file); recovery = "；草稿已备份"; } catch (_) { recovery = "；备份失败，请立即另存副本"; }
-        if (this.file !== file || this.mindDoc !== doc) { new Notice(`原导图保存失败${recovery}`, 8000); return; }
-        this.setSaveState(`保存失败：${error.message}${recovery}`, true);
+        try { await this.writeSnapshot(output, "unsaved-draft", file); recovery = t("；草稿已备份", "; draft backed up"); } catch (_) { recovery = t("；备份失败，请立即另存副本", "; backup failed, save a copy now"); }
+        if (this.file !== file || this.mindDoc !== doc) { new Notice(t(`原导图保存失败${recovery}`, `Saving the original mind map failed${recovery}`), 8000); return; }
+        this.setSaveState(t(`保存失败：${error.message}${recovery}`, `Save failed: ${error.message}${recovery}`), true);
         new Notice(this.saveError, 8000);
       } finally { this.pendingWrite = null; }
     });
@@ -4388,22 +4399,22 @@ class CrispMindEditView extends TextFileView {
     try {
       const file = await this.app.vault.create(path, content);
       await this.plugin.openActiveFileAsMindMap(file);
-      new Notice(`已保存副本：${path}`);
-    } catch (error) { new Notice(`另存失败：${error.message}`, 8000); }
+      new Notice(t(`已保存副本：${path}`, `Copy saved: ${path}`));
+    } catch (error) { new Notice(t(`另存失败：${error.message}`, `Save copy failed: ${error.message}`), 8000); }
   }
 
   // A plain note stays preview-only; editing happens in a separate .mind.md. Outlines may hold
   // empty bullets, so repair first or the copy would reopen as corrupt.
   async saveAsEditableMap() {
-    if (!this.mindDoc || !mindRequire(this.plugin, "另存为可编辑导图")) return;
+    if (!this.mindDoc || !mindRequire(this.plugin, t("另存为可编辑导图", "Save as editable mind map"))) return;
     const data = validateAndRepairTree(cleanMindData(this.mindDoc.data));
     await this.saveCopy(assembleMindMarkdown({ ...this.mindDoc, data }), "");
   }
 
   async showRecovery() {
     const folder = `${this.app.vault.configDir || ".obsidian"}/plugins/crisp-mind/backups`;
-    const modal = new Modal(this.app); modal.titleEl.setText("恢复导图副本");
-    modal.contentEl.createEl("p", {text:"选择快照创建独立副本。原文件保持不变。"});
+    const modal = new Modal(this.app); modal.titleEl.setText(t("恢复导图副本", "Restore mind map copy"));
+    modal.contentEl.createEl("p", {text:t("选择快照创建独立副本。原文件保持不变。", "Choose a snapshot to create a separate copy. The original file stays unchanged.")});
     try {
       const adapter = this.app.vault.adapter;
       const entries = await adapter.exists(folder) ? (await adapter.list(folder)).files.sort().reverse() : [];
@@ -4414,12 +4425,12 @@ class CrispMindEditView extends TextFileView {
         if (snapshot.sourcePath !== this.file?.path || typeof snapshot.content !== "string") continue;
         if (inspectMindSource(snapshot.content)) continue;
         const row = modal.contentEl.createDiv({cls:"crisp-mind-recovery-row"});
-        row.createSpan({text: `${new Date(snapshot.createdAt).toLocaleString()} · ${snapshot.reason === "unsaved-draft" ? "未保存草稿" : "保存前快照"}`});
-        row.createEl("button", {text:"恢复副本"}).addEventListener("click", () => { void this.saveCopy(snapshot.content); modal.close(); });
+        row.createSpan({text: `${new Date(snapshot.createdAt).toLocaleString()} · ${snapshot.reason === "unsaved-draft" ? t("未保存草稿", "Unsaved draft") : t("保存前快照", "Snapshot before save")}`});
+        row.createEl("button", {text:t("恢复副本", "Restore copy")}).addEventListener("click", () => { void this.saveCopy(snapshot.content); modal.close(); });
         if (++count >= 30) break;
       }
-      if (!count) modal.contentEl.createEl("p", {text:"此文件暂无可恢复快照。"});
-    } catch (error) { modal.contentEl.createEl("p", {text:`读取快照失败：${error.message}`}); }
+      if (!count) modal.contentEl.createEl("p", {text:t("此文件暂无可恢复快照。", "No snapshots to restore for this file yet.")});
+    } catch (error) { modal.contentEl.createEl("p", {text: t(`读取快照失败：${error.message}`, `Failed to read snapshots: ${error.message}`)}); }
     modal.open();
   }
 
@@ -4463,7 +4474,7 @@ class CrispMindEditView extends TextFileView {
     }
     this.dirty = false;
     this.setViewData(this.originalData ?? "", true);
-    new Notice(locked ? "Crisp Mind 未激活，导图已锁定。" : "Crisp Mind 授权已生效。");
+    new Notice(locked ? t("Crisp Mind 未激活，导图已锁定。", "Crisp Mind is not activated; mind maps are locked.") : t("Crisp Mind 授权已生效。", "Crisp Mind license is active."));
   }
 
   // Unactivated: no canvas at all. The map is plain Markdown, so it can always be read as text.
@@ -4473,12 +4484,12 @@ class CrispMindEditView extends TextFileView {
     const box = this.contentEl.createDiv({ cls: "crisp-mind-locked" });
     const icon = box.createDiv({ cls: "crisp-mind-locked__icon" });
     try { setIcon(icon, CRISP_MIND_ICON_ID); } catch (e) {}
-    box.createEl("h3", { text: "Crisp Mind 未激活" });
-    box.createEl("p", { text: "激活后即可查看和编辑思维导图。导图本身是普通 Markdown，随时可以用文本方式打开。" });
+    box.createEl("h3", { text: t("Crisp Mind 未激活", "Crisp Mind is not activated") });
+    box.createEl("p", { text: t("激活后即可查看和编辑思维导图。导图本身是普通 Markdown，随时可以用文本方式打开。", "Activate to view and edit mind maps. A mind map is plain Markdown, so you can always open it as text.") });
     const actions = box.createDiv({ cls: "crisp-mind-locked__actions" });
-    const activate = actions.createEl("button", { text: "输入授权码", cls: "mod-cta" });
+    const activate = actions.createEl("button", { text: t("输入授权码", "Enter license key"), cls: "mod-cta" });
     activate.addEventListener("click", () => this.openLicenseSettings());
-    const asText = actions.createEl("button", { text: "以 Markdown 打开" });
+    const asText = actions.createEl("button", { text: t("以 Markdown 打开", "Open as Markdown") });
     asText.addEventListener("click", () => {
       const path = this.file?.path;
       if (!path) return;
@@ -4514,7 +4525,7 @@ class CrispMindEditView extends TextFileView {
       onChange: () => {
         if (this.readOnly) return;
         this.dirty = true;
-        this.setSaveState("待保存");
+        this.setSaveState(t("待保存", "Unsaved changes"));
         this.requestSave();
         this.notifyPulseContribution();
       },
@@ -4572,35 +4583,35 @@ class CrispMindEditView extends TextFileView {
 
     this.branchBarEl = container.createDiv({ cls: "crisp-mind-branch-bar" });
     this.branchBarEl.style.display = "none";
-    const branchBack = this.branchBarEl.createEl("button", { cls: "crisp-mind-branch-back", attr: { "aria-label": "返回完整导图" } });
+    const branchBack = this.branchBarEl.createEl("button", { cls: "crisp-mind-branch-back", attr: { "aria-label": t("返回完整导图", "Back to full map") } });
     setIcon(branchBack, "arrow-left");
-    branchBack.createSpan({ text: "全图" });
+    branchBack.createSpan({ text: t("全图", "Full map") });
     branchBack.addEventListener("click", () => this.canvasController.clearBranchFocus());
     this.branchPathEl = this.branchBarEl.createDiv({ cls: "crisp-mind-branch-path" });
 
     this.presentationBarEl = container.createDiv({ cls: "crisp-mind-presentation-bar" });
     this.presentationBarEl.style.display = "none";
-    const presentationPrev = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-nav", attr: { "aria-label": "上一步" } });
+    const presentationPrev = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-nav", attr: { "aria-label": t("上一步", "Previous step") } });
     setIcon(presentationPrev, "chevron-left");
     presentationPrev.addEventListener("click", () => this.canvasController.goToPresentationStep(this.canvasController.presentationIndex - 1));
     this.presentationProgressEl = this.presentationBarEl.createSpan({ cls: "crisp-mind-presentation-progress" });
-    const presentationNext = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-nav", attr: { "aria-label": "下一步" } });
+    const presentationNext = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-nav", attr: { "aria-label": t("下一步", "Next step") } });
     setIcon(presentationNext, "chevron-right");
     presentationNext.addEventListener("click", () => this.canvasController.goToPresentationStep(this.canvasController.presentationIndex + 1));
-    const presentationExit = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-exit", text: "退出演示" });
+    const presentationExit = this.presentationBarEl.createEl("button", { cls: "crisp-mind-presentation-exit", text: t("退出演示", "Exit presentation") });
     presentationExit.addEventListener("click", () => this.canvasController.stopPresentation());
 
     this.outlinePanelEl = container.createDiv({ cls: "crisp-mind-outline-panel" });
     this.outlinePanelEl.style.display = "none";
     const outlineHeader = this.outlinePanelEl.createDiv({ cls: "crisp-mind-outline-header" });
-    outlineHeader.createSpan({ cls: "crisp-mind-outline-title", text: "大纲" });
-    this.outlineDepthEl = outlineHeader.createEl("select", { cls: "crisp-mind-outline-depth", attr: { "aria-label": "大纲显示层级" } });
-    for (const [value, label] of [["all", "全部层级"], ["1", "1 级"], ["2", "2 级"], ["3", "3 级"], ["4", "4 级"], ["5", "5 级"]]) {
+    outlineHeader.createSpan({ cls: "crisp-mind-outline-title", text: t("大纲", "Outline") });
+    this.outlineDepthEl = outlineHeader.createEl("select", { cls: "crisp-mind-outline-depth", attr: { "aria-label": t("大纲显示层级", "Outline depth") } });
+    for (const [value, label] of [["all", t("全部层级", "All levels")], ["1", t("1 级", "Level 1")], ["2", t("2 级", "Level 2")], ["3", t("3 级", "Level 3")], ["4", t("4 级", "Level 4")], ["5", t("5 级", "Level 5")]]) {
       this.outlineDepthEl.createEl("option", { value, text: label });
     }
     this.outlineDepthEl.value = "all";
     this.outlineDepthEl.addEventListener("change", () => this.renderOutline());
-    const outlineClose = outlineHeader.createEl("button", { attr: { "aria-label": "关闭大纲" } });
+    const outlineClose = outlineHeader.createEl("button", { attr: { "aria-label": t("关闭大纲", "Close outline") } });
     setIcon(outlineClose, "x");
     outlineClose.addEventListener("click", () => {
       this.outlinePanelEl.style.display = "none";
@@ -4609,7 +4620,7 @@ class CrispMindEditView extends TextFileView {
     this.makeFloatingPanelDraggable(this.outlinePanelEl, outlineHeader);
     this.outlineFilterEl = this.outlinePanelEl.createEl("input", {
       cls: "crisp-mind-outline-filter",
-      attr: { type: "search", placeholder: "筛选节点…", "aria-label": "筛选大纲节点" }
+      attr: { type: "search", placeholder: t("筛选节点…", "Filter nodes…"), "aria-label": t("筛选大纲节点", "Filter outline nodes") }
     });
     this.outlineTreeEl = this.outlinePanelEl.createDiv({ cls: "crisp-mind-outline-tree" });
     this.outlineFilterEl.addEventListener("input", () => this.renderOutline());
@@ -4627,20 +4638,20 @@ class CrispMindEditView extends TextFileView {
     this.saveStatusEl.setAttribute("role", "status");
     const licensed = mindEntitled(this.plugin);
     this.setSaveState(
-      this.sourceWarning || (this.readOnly ? (licensed ? "只读大纲预览" : "未激活 · 只读预览") : "已保存"),
+      this.sourceWarning || (this.readOnly ? (licensed ? t("只读大纲预览", "Read-only outline preview") : t("未激活 · 只读预览", "Not activated · read-only preview")) : t("已保存", "Saved")),
       !!this.sourceWarning
     );
     if (!licensed && !this.sourceWarning) {
       const banner = container.createDiv({ cls: "crisp-mind-license-banner" });
-      banner.createSpan({ text: "Crisp Mind 未激活 · 当前为只读预览" });
-      banner.createEl("button", { text: "打开授权设置" }).addEventListener("click", () => this.openLicenseSettings());
+      banner.createSpan({ text: t("Crisp Mind 未激活 · 当前为只读预览", "Crisp Mind is not activated · read-only preview") });
+      banner.createEl("button", { text: t("打开授权设置", "Open license settings") }).addEventListener("click", () => this.openLicenseSettings());
     } else if (this.baseReadOnly) {
       const banner = container.createDiv({ cls: "crisp-mind-license-banner" });
-      banner.createSpan({ text: "普通笔记只能预览，不能编辑" });
-      banner.createEl("button", { text: "另存为可编辑导图" }).addEventListener("click", () => { void this.saveAsEditableMap(); });
+      banner.createSpan({ text: t("普通笔记只能预览，不能编辑", "Regular notes can only be previewed, not edited") });
+      banner.createEl("button", { text: t("另存为可编辑导图", "Save as editable mind map") }).addEventListener("click", () => { void this.saveAsEditableMap(); });
     } else if (this.readOnly) {
       const hint = container.createDiv({cls: "crisp-mind-hint"});
-      hint.textContent = "大纲预览 · 原笔记保持不变";
+      hint.textContent = t("大纲预览 · 原笔记保持不变", "Outline preview · the original note is unchanged");
     }
     this.canvasController.resetZoom();
     this.renderOutline();
@@ -4678,9 +4689,9 @@ class CrispMindEditView extends TextFileView {
     if (!node || !this.file) return;
     const isRoot = node.id === c.docData.root.id;
     if (!isRoot && !node.data.blockId) {
-      if (this.readOnly || c.options?.readOnly) { new Notice("只读状态下不能新建节点链接"); return; }
+      if (this.readOnly || c.options?.readOnly) { new Notice(t("只读状态下不能新建节点链接", "Cannot create node links in read-only mode")); return; }
       const blockId = newMindBlockId(c.docData.root);
-      if (!c.transact(() => { node.data.blockId = blockId; })) { new Notice("节点链接创建失败"); return; }
+      if (!c.transact(() => { node.data.blockId = blockId; })) { new Notice(t("节点链接创建失败", "Failed to create node link")); return; }
     }
     const target = this.app.metadataCache.fileToLinktext(this.file, "");
     const linked = mindNodeLink(node.data.text || "", this.app.vault.getName());
@@ -4688,8 +4699,8 @@ class CrispMindEditView extends TextFileView {
     const link = `[[${target}${isRoot ? "" : `#^${node.data.blockId}`}${label ? `|${label}` : ""}]]`;
     try {
       await this.writeClipboard(link);
-      new Notice("节点链接已复制");
-    } catch (error) { new Notice(`剪贴板操作失败：${error.message}`); }
+      new Notice(t("节点链接已复制", "Node link copied"));
+    } catch (error) { new Notice(t(`剪贴板操作失败：${error.message}`, `Clipboard action failed: ${error.message}`)); }
   }
 
   updateBranchBar(node, path) {
@@ -4723,7 +4734,7 @@ class CrispMindEditView extends TextFileView {
 
   openInspector() {
     if (!this.canvasController.selectedNodeIds.size) {
-      new Notice("请先选择至少一个节点");
+      new Notice(t("请先选择至少一个节点", "Select at least one node first"));
       return false;
     }
     this.inspectorOpen = true;
@@ -4772,7 +4783,7 @@ class CrispMindEditView extends TextFileView {
         cls: `crisp-mind-outline-row${selected.has(node.id) ? " is-selected" : ""}${node.id === controller.selectedNodeId ? " is-primary" : ""}${isLast ? " is-last" : ""}${isRoot ? " is-root" : ""}`
       });
       row.style.setProperty("--outline-depth", String(depth));
-      const toggle = row.createEl("button", { cls: "crisp-mind-outline-toggle", attr: { "aria-label": !controller.isNodeExpanded(node) ? "展开" : "折叠" } });
+      const toggle = row.createEl("button", { cls: "crisp-mind-outline-toggle", attr: { "aria-label": !controller.isNodeExpanded(node) ? t("展开", "Expand") : t("折叠", "Collapse") } });
       if (node.children?.length) {
         setIcon(toggle, !controller.isNodeExpanded(node) ? "chevron-right" : "chevron-down");
         toggle.addEventListener("click", event => {
@@ -4787,7 +4798,7 @@ class CrispMindEditView extends TextFileView {
       const label = row.createEl("button", { cls: "crisp-mind-outline-label", attr: { title: displayName(node) } });
       label.createSpan({ cls: "crisp-mind-outline-text", text: displayName(node) });
       if (node.data?.image) {
-        const mark = label.createSpan({ cls: "crisp-mind-image-mark", attr: { "aria-label": `图片 ${node.data.image.path.split("/").pop()}` } });
+        const mark = label.createSpan({ cls: "crisp-mind-image-mark", attr: { "aria-label": t(`图片 ${node.data.image.path.split("/").pop()}`, `Image ${node.data.image.path.split("/").pop()}`) } });
         setIcon(mark, "image");
       }
       if (node.data?.note) label.createSpan({ cls: "crisp-mind-outline-note", text: "N" });
@@ -4826,8 +4837,8 @@ class CrispMindEditView extends TextFileView {
     const primary = controller.findNode(controller.selectedNodeId) || selected[0];
     const style = normalizeNodeStyle(primary.data?.style) || {};
     const header = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-header" });
-    header.createSpan({ text: selected.length > 1 ? `已选 ${selected.length} 个节点` : "节点样式与备注" });
-    const close = header.createEl("button", { attr: { "aria-label": "关闭检查器" } });
+    header.createSpan({ text: selected.length > 1 ? t(`已选 ${selected.length} 个节点`, `${selected.length} nodes selected`) : t("节点样式与备注", "Node style and notes") });
+    const close = header.createEl("button", { attr: { "aria-label": t("关闭检查器", "Close inspector") } });
     setIcon(close, "x");
     close.addEventListener("click", () => {
       this.closeInspector();
@@ -4835,7 +4846,7 @@ class CrispMindEditView extends TextFileView {
     this.makeFloatingPanelDraggable(this.inspectorEl, header);
 
     const styleSection = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-section" });
-    styleSection.createDiv({ cls: "crisp-mind-inspector-title", text: selected.length > 1 ? "批量样式" : "节点样式" });
+    styleSection.createDiv({ cls: "crisp-mind-inspector-title", text: selected.length > 1 ? t("批量样式", "Batch style") : t("节点样式", "Node style") });
 
     const field = (label, control) => {
       const row = styleSection.createDiv({ cls: "crisp-mind-inspector-field" });
@@ -4845,12 +4856,12 @@ class CrispMindEditView extends TextFileView {
     };
 
     const shape = styleSection.createEl("select");
-    for (const [value, label] of [["rounded", "圆角"], ["rectangle", "矩形"], ["pill", "胶囊"], ["ellipse", "椭圆"]]) {
+    for (const [value, label] of [["rounded", t("圆角", "Rounded")], ["rectangle", t("矩形", "Rectangle")], ["pill", t("胶囊", "Pill")], ["ellipse", t("椭圆", "Ellipse")]]) {
       shape.createEl("option", { value, text: label });
     }
     shape.value = style.shape || "rounded";
     shape.addEventListener("change", () => controller.updateSelectedNodeStyles({ shape: shape.value }));
-    field("形状", shape);
+    field(t("形状", "Shape"), shape);
 
     const colorInput = (key, label) => {
       const wrap = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-color" });
@@ -4861,23 +4872,23 @@ class CrispMindEditView extends TextFileView {
           ? (primary.id === controller.docData.root.id ? "#ffffff" : "#222222")
           : "#8a8a8a");
       input.addEventListener("change", () => controller.updateSelectedNodeStyles({ [key]: input.value }));
-      const clear = wrap.createEl("button", { text: "默认", attr: { "aria-label": `恢复${label}默认值` } });
+      const clear = wrap.createEl("button", { text: t("默认", "Default"), attr: { "aria-label": t(`恢复${label}默认值`, `Reset ${label} to default`) } });
       clear.addEventListener("click", () => {
         controller.updateSelectedNodeStyles({ [key]: null });
         this.renderInspector();
       });
       return wrap;
     };
-    field("填充", colorInput("fill", "填充"));
-    field("文字", colorInput("textColor", "文字颜色"));
-    field("边框", colorInput("borderColor", "边框颜色"));
+    field(t("填充", "Fill"), colorInput("fill", t("填充", "Fill")));
+    field(t("文字", "Text"), colorInput("textColor", t("文字颜色", "Text color")));
+    field(t("边框", "Border"), colorInput("borderColor", t("边框颜色", "Border color")));
 
     const stepperControl = (value, min, max, onChange, suffix = "") => {
       const wrap = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-stepper" });
-      const minus = wrap.createEl("button", { text: "−", attr: { type: "button", "aria-label": "减少" } });
+      const minus = wrap.createEl("button", { text: "−", attr: { type: "button", "aria-label": t("减少", "Decrease") } });
       const input = wrap.createEl("input", { attr: { type: "number", min: String(min), max: String(max), step: "1" } });
       const unit = wrap.createSpan({ cls: "crisp-mind-inspector-stepper__unit", text: suffix });
-      const plus = wrap.createEl("button", { text: "+", attr: { type: "button", "aria-label": "增加" } });
+      const plus = wrap.createEl("button", { text: "+", attr: { type: "button", "aria-label": t("增加", "Increase") } });
       input.value = String(value);
       const apply = next => {
         const normalized = Math.max(min, Math.min(max, Number(next) || min));
@@ -4893,22 +4904,22 @@ class CrispMindEditView extends TextFileView {
       plus.disabled = value >= max;
       return wrap;
     };
-    field("边框粗细", stepperControl(style.borderWidth ?? 1, 0, 6, value => controller.updateSelectedNodeStyles({ borderWidth: value }), "px"));
-    field("字号", stepperControl(style.fontSize || 13, 10, 24, value => controller.updateSelectedNodeStyles({ fontSize: value }), "px"));
+    field(t("边框粗细", "Border width"), stepperControl(style.borderWidth ?? 1, 0, 6, value => controller.updateSelectedNodeStyles({ borderWidth: value }), "px"));
+    field(t("字号", "Font size"), stepperControl(style.fontSize || 13, 10, 24, value => controller.updateSelectedNodeStyles({ fontSize: value }), "px"));
 
     const weight = styleSection.createEl("select");
-    for (const [value, label] of [["400", "常规"], ["500", "中等"], ["600", "半粗"], ["700", "粗体"]]) weight.createEl("option", { value, text: label });
+    for (const [value, label] of [["400", t("常规", "Regular")], ["500", t("中等", "Medium")], ["600", t("半粗", "Semibold")], ["700", t("粗体", "Bold")]]) weight.createEl("option", { value, text: label });
     weight.value = String(style.fontWeight || 500);
     weight.addEventListener("change", () => controller.updateSelectedNodeStyles({ fontWeight: Number(weight.value) }));
-    field("字重", weight);
+    field(t("字重", "Font weight"), weight);
 
     const align = styleSection.createEl("select");
-    for (const [value, label] of [["left", "左对齐"], ["center", "居中"], ["right", "右对齐"]]) align.createEl("option", { value, text: label });
+    for (const [value, label] of [["left", t("左对齐", "Left")], ["center", t("居中", "Center")], ["right", t("右对齐", "Right")]]) align.createEl("option", { value, text: label });
     align.value = style.align || "center";
     align.addEventListener("change", () => controller.updateSelectedNodeStyles({ align: align.value }));
-    field("对齐", align);
+    field(t("对齐", "Alignment"), align);
 
-    const reset = styleSection.createEl("button", { cls: "crisp-mind-inspector-reset", text: "重置全部样式" });
+    const reset = styleSection.createEl("button", { cls: "crisp-mind-inspector-reset", text: t("重置全部样式", "Reset all styles") });
     reset.addEventListener("click", () => {
       controller.updateSelectedNodeStyles({
         shape: null, fill: null, textColor: null, borderColor: null,
@@ -4918,66 +4929,66 @@ class CrispMindEditView extends TextFileView {
     });
 
     const noteSection = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-section" });
-    noteSection.createDiv({ cls: "crisp-mind-inspector-title", text: "节点备注" });
+    noteSection.createDiv({ cls: "crisp-mind-inspector-title", text: t("节点备注", "Node note") });
     if (selected.length === 1) {
       const note = noteSection.createEl("textarea", {
         cls: "crisp-mind-inspector-note",
-        attr: { placeholder: "补充背景、判断依据或后续动作…", "aria-label": "节点备注" }
+        attr: { placeholder: t("补充背景、判断依据或后续动作…", "Add context, reasoning or next steps…"), "aria-label": t("节点备注", "Node note") }
       });
       note.value = primary.data?.note || "";
       note.addEventListener("change", () => controller.updateSelectedNodeNote(note.value));
     } else {
-      noteSection.createDiv({ cls: "crisp-mind-inspector-hint", text: "备注仅支持单节点编辑。" });
+      noteSection.createDiv({ cls: "crisp-mind-inspector-hint", text: t("备注仅支持单节点编辑。", "Notes can only be edited for a single node.") });
     }
 
     const imageNodes = selected.filter(node => node.data?.image);
     if (selected.length > 1 && imageNodes.length) {
       const imageSection = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-section" });
-      imageSection.createDiv({ cls: "crisp-mind-inspector-title", text: `图片尺寸 · ${imageNodes.length} 张` });
+      imageSection.createDiv({ cls: "crisp-mind-inspector-title", text: t(`图片尺寸 · ${imageNodes.length} 张`, `Image size · ${imageNodes.length}`) });
       this.renderImageSizeControl(imageSection, imageNodes);
     }
     if (selected.length === 1) {
       const imageSection = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-section" });
-      imageSection.createDiv({ cls: "crisp-mind-inspector-title", text: "节点图片" });
+      imageSection.createDiv({ cls: "crisp-mind-inspector-title", text: t("节点图片", "Node image") });
       const image = primary.data?.image;
-      if (image) imageSection.createDiv({ cls: "crisp-mind-inspector-hint", text: this.imageFile(image.path) ? image.path : `找不到 ${image.path}` });
+      if (image) imageSection.createDiv({ cls: "crisp-mind-inspector-hint", text: this.imageFile(image.path) ? image.path : t(`找不到 ${image.path}`, `Not found: ${image.path}`) });
       if (image) this.renderImageSizeControl(imageSection, [primary]);
       const imageActions = imageSection.createDiv({ cls: "crisp-mind-inspector-actions" });
-      imageActions.createEl("button", { text: image ? "更换图片" : "插入图片" }).addEventListener("click", () => this.pickImage(primary.id));
-      if (image && this.imageFile(image.path)) imageActions.createEl("button", { text: "查看大图" }).addEventListener("click", () => this.openImagePreview(image.path));
-      if (image) imageActions.createEl("button", { cls: "is-danger", text: "移除图片" }).addEventListener("click", () => { controller.removeNodeImage(primary.id); this.renderInspector(); });
-      if (!image) imageSection.createDiv({ cls: "crisp-mind-inspector-hint", text: "也可以选中节点后按 ⌘V 粘贴截图，或把图片拖到节点上。" });
+      imageActions.createEl("button", { text: image ? t("更换图片", "Replace image") : t("插入图片", "Insert image") }).addEventListener("click", () => this.pickImage(primary.id));
+      if (image && this.imageFile(image.path)) imageActions.createEl("button", { text: t("查看大图", "View full size") }).addEventListener("click", () => this.openImagePreview(image.path));
+      if (image) imageActions.createEl("button", { cls: "is-danger", text: t("移除图片", "Remove image") }).addEventListener("click", () => { controller.removeNodeImage(primary.id); this.renderInspector(); });
+      if (!image) imageSection.createDiv({ cls: "crisp-mind-inspector-hint", text: t("也可以选中节点后按 ⌘V 粘贴截图，或把图片拖到节点上。", "You can also select a node and press ⌘V to paste a screenshot, or drag an image onto the node.") });
     }
 
     const annotationSection = this.inspectorEl.createDiv({ cls: "crisp-mind-inspector-section" });
-    annotationSection.createDiv({ cls: "crisp-mind-inspector-title", text: "结构与标注" });
+    annotationSection.createDiv({ cls: "crisp-mind-inspector-title", text: t("结构与标注", "Structure and annotations") });
     const actions = annotationSection.createDiv({ cls: "crisp-mind-inspector-actions" });
     const boundary = (controller.docData.boundaries || []).find(item => item.nodeId === primary.id);
-    const boundaryButton = actions.createEl("button", { text: boundary ? "编辑边界标签" : "添加边界" });
+    const boundaryButton = actions.createEl("button", { text: boundary ? t("编辑边界标签", "Edit boundary label") : t("添加边界", "Add boundary") });
     boundaryButton.addEventListener("click", () => this.promptBoundary(primary, boundary));
     if (boundary) {
-      const removeBoundary = actions.createEl("button", { cls: "is-danger", text: "移除边界" });
+      const removeBoundary = actions.createEl("button", { cls: "is-danger", text: t("移除边界", "Remove boundary") });
       removeBoundary.addEventListener("click", () => controller.removeBoundary(primary.id));
     }
     const summary = (controller.docData.summaries || []).find(item => item.nodeId === primary.id);
-    const summaryButton = actions.createEl("button", { text: summary ? "编辑概要标签" : "添加概要" });
+    const summaryButton = actions.createEl("button", { text: summary ? t("编辑概要标签", "Edit summary label") : t("添加概要", "Add summary") });
     summaryButton.addEventListener("click", () => this.promptSummary(primary, summary));
     if (summary) {
-      const removeSummary = actions.createEl("button", { cls: "is-danger", text: "移除概要" });
+      const removeSummary = actions.createEl("button", { cls: "is-danger", text: t("移除概要", "Remove summary") });
       removeSummary.addEventListener("click", () => controller.removeSummary(primary.id));
     }
     if (selected.length === 2) {
-      const relationButton = actions.createEl("button", { cls: "mod-cta", text: "建立关系" });
+      const relationButton = actions.createEl("button", { cls: "mod-cta", text: t("建立关系", "Create relation") });
       relationButton.addEventListener("click", () => this.promptRelation(selected));
     } else if (selected.length > 2) {
-      annotationSection.createDiv({ cls: "crisp-mind-inspector-hint", text: "建立关系请只选择两个节点。" });
+      annotationSection.createDiv({ cls: "crisp-mind-inspector-hint", text: t("建立关系请只选择两个节点。", "Select exactly two nodes to create a relation.") });
     }
   }
 
   renderImageSizeControl(section, nodes) {
     const current = new Set(nodes.map(node => node.data.image.size || "m"));
-    const group = section.createDiv({ cls: "crisp-mind-image-size", attr: { role: "group", "aria-label": "图片尺寸" } });
-    for (const [value, label] of [["s", "小"], ["m", "中"], ["l", "大"]]) {
+    const group = section.createDiv({ cls: "crisp-mind-image-size", attr: { role: "group", "aria-label": t("图片尺寸", "Image size") } });
+    for (const [value, label] of [["s", t("小", "Small")], ["m", t("中", "Medium")], ["l", t("大", "Large")]]) {
       const active = current.size === 1 && current.has(value);
       const button = group.createEl("button", { cls: active ? "is-active" : "", text: label, attr: { "aria-pressed": String(active) } });
       button.addEventListener("click", () => {
@@ -4989,7 +5000,7 @@ class CrispMindEditView extends TextFileView {
 
   makeFloatingPanelDraggable(panel, header) {
     header.classList.add("is-draggable");
-    header.setAttribute("title", "拖动标题栏移动面板");
+    header.setAttribute("title", t("拖动标题栏移动面板", "Drag the title bar to move the panel"));
     header.addEventListener("pointerdown", event => {
       if (event.button !== 0 || event.target.closest("button, input, select, textarea, a")) return;
       const ownerWindow = this.contentEl.ownerDocument.defaultView || window;
@@ -5025,91 +5036,91 @@ class CrispMindEditView extends TextFileView {
   }
 
   promptBoundary(node, existing = null) {
-    if (!mindRequire(this.plugin, "边界编辑")) return;
+    if (!mindRequire(this.plugin, t("边界编辑", "Boundary editing"))) return;
     new CrispMindPromptModal(this.app, {
-      title: existing ? "编辑边界" : "添加边界",
+      title: existing ? t("编辑边界", "Edit boundary") : t("添加边界", "Add boundary"),
       value: existing?.label || "",
-      placeholder: "边界名称，可留空",
+      placeholder: t("边界名称，可留空", "Boundary name (optional)"),
       onSubmit: label => this.canvasController.setBoundary(node.id, label)
     }).open();
   }
 
   promptSummary(node, existing = null) {
-    if (!mindRequire(this.plugin, "概要编辑")) return;
+    if (!mindRequire(this.plugin, t("概要编辑", "Summary editing"))) return;
     new CrispMindPromptModal(this.app, {
-      title: existing ? "编辑概要" : "添加概要",
+      title: existing ? t("编辑概要", "Edit summary") : t("添加概要", "Add summary"),
       value: existing?.label || "",
-      placeholder: node.data?.text || "概要",
+      placeholder: node.data?.text || t("概要", "Summary"),
       onSubmit: label => this.canvasController.setSummary(node.id, label || node.data?.text || "概要")
     }).open();
   }
 
   promptRelation(nodes) {
-    if (!mindRequire(this.plugin, "关系编辑")) return;
+    if (!mindRequire(this.plugin, t("关系编辑", "Relation editing"))) return;
     const from = nodes[0], to = nodes[1];
     const existing = (this.canvasController.docData.relations || []).find(relation =>
       (relation.from === from.id && relation.to === to.id) || (relation.from === to.id && relation.to === from.id)
     );
     new CrispMindPromptModal(this.app, {
-      title: existing ? "编辑关系标签" : "建立关系",
+      title: existing ? t("编辑关系标签", "Edit relation label") : t("建立关系", "Create relation"),
       value: existing?.label || "",
-      placeholder: "关系说明，可留空",
+      placeholder: t("关系说明，可留空", "Relation description (optional)"),
       onSubmit: label => this.canvasController.addRelation(from.id, to.id, label)
     }).open();
   }
 
   showRelationMenu(relation, event) {
-    if (this.readOnly || !mindRequire(this.plugin, "关系编辑")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("关系编辑", "Relation editing"))) return;
     const menu = new Menu();
-    menu.addItem(item => item.setTitle("编辑关系标签").setIcon("pencil").onClick(() => {
+    menu.addItem(item => item.setTitle(t("编辑关系标签", "Edit relation label")).setIcon("pencil").onClick(() => {
       new CrispMindPromptModal(this.app, {
-        title: "编辑关系标签",
+        title: t("编辑关系标签", "Edit relation label"),
         value: relation.label || "",
-        placeholder: "关系说明",
+        placeholder: t("关系说明", "Relation description"),
         onSubmit: label => this.canvasController.addRelation(relation.from, relation.to, label, relation.color)
       }).open();
     }));
     menu.addSeparator();
-    for (const [arrow, title] of [["end", "单向箭头"], ["both", "双向箭头"], ["none", "无箭头"]]) {
+    for (const [arrow, title] of [["end", t("单向箭头", "One-way arrow")], ["both", t("双向箭头", "Two-way arrow")], ["none", t("无箭头", "No arrow")]]) {
       menu.addItem(item => item.setTitle(title).setChecked((relation.arrow || "end") === arrow)
         .onClick(() => this.canvasController.setRelationStyle(relation.id, { arrow })));
     }
-    menu.addItem(item => item.setTitle("虚线").setChecked(!!relation.dashed)
+    menu.addItem(item => item.setTitle(t("虚线", "Dashed line")).setChecked(!!relation.dashed)
       .onClick(() => this.canvasController.setRelationStyle(relation.id, { dashed: !relation.dashed })));
     menu.addSeparator();
-    menu.addItem(item => item.setTitle("删除关系").setIcon("trash-2").onClick(() => this.canvasController.removeRelation(relation.id)));
+    menu.addItem(item => item.setTitle(t("删除关系", "Delete relation")).setIcon("trash-2").onClick(() => this.canvasController.removeRelation(relation.id)));
     menu.showAtMouseEvent(event);
   }
 
   showSummaryMenu(summary, event) {
-    if (this.readOnly || !mindRequire(this.plugin, "概要编辑")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("概要编辑", "Summary editing"))) return;
     const node = this.canvasController.findNode(summary.nodeId);
     const menu = new Menu();
-    menu.addItem(item => item.setTitle("编辑概要标签").setIcon("pencil").onClick(() => node && this.promptSummary(node, summary)));
-    menu.addItem(item => item.setTitle("删除概要").setIcon("trash-2").onClick(() => this.canvasController.removeSummary(summary.nodeId)));
+    menu.addItem(item => item.setTitle(t("编辑概要标签", "Edit summary label")).setIcon("pencil").onClick(() => node && this.promptSummary(node, summary)));
+    menu.addItem(item => item.setTitle(t("删除概要", "Delete summary")).setIcon("trash-2").onClick(() => this.canvasController.removeSummary(summary.nodeId)));
     menu.showAtMouseEvent(event);
   }
 
   showInteractionHelp() {
     const modal = new Modal(this.app);
-    modal.titleEl.setText("导图操作帮助");
+    modal.titleEl.setText(t("导图操作帮助", "Mind map help"));
     for (const [action, keys] of [
-      ["添加子主题", "Tab"], ["添加同级主题", "Enter"],
-      ["编辑节点", "双击或空格"], ["折叠 / 展开", "F 或节点旁按钮"],
-      ["移动选择", "方向键；Shift + Tab 回到父节点"],
-      ["复制 / 剪切 / 粘贴分支", "⌘ / Ctrl + C、X、V"],
-      ["撤销 / 重做", "⌘ / Ctrl + Z、Shift + Z"],
-      ["调整层级与顺序", "拖到节点中部成为子主题；上部 / 下部插入同级"],
-      ["多选节点", "⌘ / Ctrl + 点击切换；Shift + 点击选择可见范围"],
-      ["节点样式与备注", "工具栏检查器，或右键节点后选择"],
-      ["大纲侧栏", "工具栏大纲按钮；可切换显示层级；点击节点定位，点击箭头折叠"],
-      ["关系 / 边界 / 概要", "选中两个节点建立关系；右键节点添加边界或概要"],
-      ["搜索并聚焦分支", "工具栏搜索；聚焦后从顶部或按 Esc 返回全图"],
-      ["播放导图演示", "工具栏演示；左右方向键切换，Esc 退出"],
-      ["平移画布", "滚动或拖拽空白处"],
-      ["缩放画布", "触控板捏合或 ⌘ / Ctrl + 滚动"],
-      ["节点内换行", "编辑文字时按 ⌘Enter / Ctrl+Enter；Enter 确认"],
-      ["取消编辑或拖拽", "Esc"]
+      [t("添加子主题", "Add child topic"), "Tab"], [t("添加同级主题", "Add sibling topic"), "Enter"],
+      [t("编辑节点", "Edit node"), t("双击或空格", "Double-click or Space")], [t("折叠 / 展开", "Collapse / expand"), t("F 或节点旁按钮", "F or the button beside the node")],
+      [t("移动选择", "Move selection"), t("方向键；Shift + Tab 回到父节点", "Arrow keys; Shift + Tab goes to the parent")],
+      [t("复制 / 剪切 / 粘贴分支", "Copy / cut / paste branch"), t("⌘ / Ctrl + C、X、V", "⌘ / Ctrl + C, X, V")],
+      [t("撤销 / 重做", "Undo / redo"), t("⌘ / Ctrl + Z、Shift + Z", "⌘ / Ctrl + Z, Shift + Z")],
+      [t("调整层级与顺序", "Change level and order"), t("拖到节点中部成为子主题；上部 / 下部插入同级", "Drop on the middle of a node to make a child; top / bottom inserts a sibling")],
+      [t("多选节点", "Multi-select"), t("⌘ / Ctrl + 点击切换；Shift + 点击选择可见范围", "⌘ / Ctrl + click to toggle; Shift + click to select a visible range")],
+      [t("节点样式与备注", "Node style and notes"), t("工具栏检查器，或右键节点后选择", "Toolbar inspector, or right-click a node")],
+      [t("大纲侧栏", "Outline sidebar"), t("工具栏大纲按钮；可切换显示层级；点击节点定位，点击箭头折叠", "Toolbar outline button; switch levels; click a node to locate it, click the arrow to collapse")],
+      [t("关系 / 边界 / 概要", "Relation / boundary / summary"), t("选中两个节点建立关系；右键节点添加边界或概要", "Select two nodes to create a relation; right-click a node to add a boundary or summary")],
+      [t("搜索并聚焦分支", "Search and focus a branch"), t("工具栏搜索；聚焦后从顶部或按 Esc 返回全图", "Toolbar search; after focusing, return to the full map from the top bar or Esc")],
+      [t("播放导图演示", "Play presentation"), t("工具栏演示；左右方向键切换，Esc 退出", "Toolbar presentation; arrow keys to step, Esc to exit")],
+      [t("平移画布", "Pan canvas"), t("滚动或拖拽空白处", "Scroll or drag empty space")],
+      [t("缩放画布", "Zoom canvas"), t("触控板捏合或 ⌘ / Ctrl + 滚动", "Pinch on the trackpad or ⌘ / Ctrl + scroll")],
+      [t("节点内换行", "New line in a node"), t("编辑文字时按 ⌘Enter / Ctrl+Enter；Enter 确认", "⌘Enter / Ctrl+Enter while editing; Enter confirms")],
+      [t("取消编辑或拖拽", "Cancel editing or dragging"), "Esc"]
     ]) {
       const row = modal.contentEl.createDiv({cls: "crisp-mind-help-row"});
       row.createSpan({text: action}); row.createSpan({text: keys});
@@ -5121,27 +5132,27 @@ class CrispMindEditView extends TextFileView {
     this.toolbarEl.innerHTML = "";
 
     // Zoom badge
-    this.zoomBadge = this.toolbarEl.createEl("button", { cls: "crisp-mind-zoom-badge", text: "100%", attr: {"aria-label": "适应画布"} });
+    this.zoomBadge = this.toolbarEl.createEl("button", { cls: "crisp-mind-zoom-badge", text: "100%", attr: {"aria-label": t("适应画布", "Fit to canvas")} });
     this.zoomBadge.addEventListener("click", () => this.canvasController.resetZoom());
 
     this.createToolbarDivider();
 
-    this.createToolbarButton("maximize", "适应画布", () => this.canvasController.resetZoom());
+    this.createToolbarButton("maximize", t("适应画布", "Fit to canvas"), () => this.canvasController.resetZoom());
     if (!this.readOnly) {
-    this.createToolbarButton("undo-2", "撤销 (⌘Z)", () => this.canvasController.undo());
-    this.createToolbarButton("redo-2", "重做 (⌘⇧Z)", () => this.canvasController.redo());
+    this.createToolbarButton("undo-2", t("撤销 (⌘Z)", "Undo (⌘Z)"), () => this.canvasController.undo());
+    this.createToolbarButton("redo-2", t("重做 (⌘⇧Z)", "Redo (⌘⇧Z)"), () => this.canvasController.redo());
     // Add Child (Tab)
-    this.createToolbarButton("plus-circle", "添加子主题 (Tab)", () => {
+    this.createToolbarButton("plus-circle", t("添加子主题 (Tab)", "Add child topic (Tab)"), () => {
       this.canvasController.addChildNode();
     });
 
     // Add Sibling (Enter)
-    this.createToolbarButton("list-plus", "添加同级主题 (Enter)", () => {
+    this.createToolbarButton("list-plus", t("添加同级主题 (Enter)", "Add sibling topic (Enter)"), () => {
       this.canvasController.addSiblingNode();
     });
 
     // Delete Node (Del)
-    this.createToolbarButton("trash-2", "删除节点 (Del)", () => {
+    this.createToolbarButton("trash-2", t("删除节点 (Del)", "Delete node (Del)"), () => {
       if (this.canvasController.selectedNodeIds.size > 1) this.canvasController.deleteSelectedNodes();
       else this.canvasController.deleteNode();
     });
@@ -5149,54 +5160,54 @@ class CrispMindEditView extends TextFileView {
     this.createToolbarDivider();
 
     }
-    this.createToolbarButton("chevrons-down-up", "收起所有分支", () => {
+    this.createToolbarButton("chevrons-down-up", t("收起所有分支", "Collapse all branches"), () => {
       this.canvasController.collapseAllBranches();
     });
-    this.createToolbarButton("chevrons-up-down", "展开所有分支", () => {
+    this.createToolbarButton("chevrons-up-down", t("展开所有分支", "Expand all branches"), () => {
       this.canvasController.expandAllBranches();
     });
     this.createToolbarDivider();
 
     // Layout Switcher
-    this.createToolbarButton("layout-grid", "切换布局（切换后可点击适应画布）", (e) => {
-      if (!mindRequire(this.plugin, "布局切换") || this.readOnly) return;
+    this.createToolbarButton("layout-grid", t("切换布局（切换后可点击适应画布）", "Switch layout (then click Fit to canvas)"), (e) => {
+      if (!mindRequire(this.plugin, t("布局切换", "Layout switching")) || this.readOnly) return;
       const menu = new Menu();
-      menu.addItem((i) => i.setTitle("逻辑结构图 (从左向右)").onClick(() => this.canvasController.setLayout("logicalStructure")));
-      menu.addItem((i) => i.setTitle("经典思维导图 (双向发散)").onClick(() => this.canvasController.setLayout("mindMap")));
-      menu.addItem((i) => i.setTitle("组织架构图 (自顶向下)").onClick(() => this.canvasController.setLayout("organizationStructure")));
-      menu.addItem((i) => i.setTitle("目录组织图 (大纲树)").onClick(() => this.canvasController.setLayout("catalogOrganization")));
-      menu.addItem((i) => i.setTitle("水平时间轴 (Timeline)").onClick(() => this.canvasController.setLayout("timeline")));
-      menu.addItem((i) => i.setTitle("因果鱼骨图 (Fishbone)").onClick(() => this.canvasController.setLayout("fishbone")));
+      menu.addItem((i) => i.setTitle(t("逻辑结构图 (从左向右)", "Logical structure (left to right)")).onClick(() => this.canvasController.setLayout("logicalStructure")));
+      menu.addItem((i) => i.setTitle(t("经典思维导图 (双向发散)", "Classic mind map (bidirectional)")).onClick(() => this.canvasController.setLayout("mindMap")));
+      menu.addItem((i) => i.setTitle(t("组织架构图 (自顶向下)", "Org chart (top-down)")).onClick(() => this.canvasController.setLayout("organizationStructure")));
+      menu.addItem((i) => i.setTitle(t("目录组织图 (大纲树)", "Directory tree (outline)")).onClick(() => this.canvasController.setLayout("catalogOrganization")));
+      menu.addItem((i) => i.setTitle(t("水平时间轴 (Timeline)", "Timeline (horizontal)")).onClick(() => this.canvasController.setLayout("timeline")));
+      menu.addItem((i) => i.setTitle(t("因果鱼骨图 (Fishbone)", "Fishbone (cause and effect)")).onClick(() => this.canvasController.setLayout("fishbone")));
       menu.showAtMouseEvent(e);
     });
 
     // Theme Switcher
-    this.createToolbarButton("palette", "切换 Crisp 质感调色盘", (e) => {
-      if (!mindRequire(this.plugin, "主题切换") || this.readOnly) return;
+    this.createToolbarButton("palette", t("切换 Crisp 质感调色盘", "Switch Crisp color palette"), (e) => {
+      if (!mindRequire(this.plugin, t("主题切换", "Theme switching")) || this.readOnly) return;
       const menu = new Menu();
-      menu.addItem((i) => i.setTitle("Crisp Obsidian (系统自适应)").onClick(() => this.canvasController.setTheme("crisp-obsidian")));
-      menu.addItem((i) => i.setTitle("Crisp Cupertino (经典灰蓝)").onClick(() => this.canvasController.setTheme("crisp-cupertino")));
-      menu.addItem((i) => i.setTitle("Crisp Nord (极光深暗)").onClick(() => this.canvasController.setTheme("crisp-nord")));
-      menu.addItem((i) => i.setTitle("Crisp Mono Editorial (当代编辑)").onClick(() => this.canvasController.setTheme("crisp-mono")));
-      menu.addItem((i) => i.setTitle("Crisp Amber (温暖羊皮纸)").onClick(() => this.canvasController.setTheme("crisp-amber")));
-      menu.addItem((i) => i.setTitle("Crisp Paper (纸感画布)").onClick(() => this.canvasController.setTheme("crisp-paper")));
+      menu.addItem((i) => i.setTitle(t("Crisp Obsidian (系统自适应)", "Crisp Obsidian (follows system)")).onClick(() => this.canvasController.setTheme("crisp-obsidian")));
+      menu.addItem((i) => i.setTitle(t("Crisp Cupertino (经典灰蓝)", "Crisp Cupertino (classic gray-blue)")).onClick(() => this.canvasController.setTheme("crisp-cupertino")));
+      menu.addItem((i) => i.setTitle(t("Crisp Nord (极光深暗)", "Crisp Nord (aurora dark)")).onClick(() => this.canvasController.setTheme("crisp-nord")));
+      menu.addItem((i) => i.setTitle(t("Crisp Mono Editorial (当代编辑)", "Crisp Mono Editorial (modern editorial)")).onClick(() => this.canvasController.setTheme("crisp-mono")));
+      menu.addItem((i) => i.setTitle(t("Crisp Amber (温暖羊皮纸)", "Crisp Amber (warm parchment)")).onClick(() => this.canvasController.setTheme("crisp-amber")));
+      menu.addItem((i) => i.setTitle(t("Crisp Paper (纸感画布)", "Crisp Paper (paper canvas)")).onClick(() => this.canvasController.setTheme("crisp-paper")));
       menu.showAtMouseEvent(e);
     });
 
     this.createToolbarDivider();
 
-    this.createToolbarButton("search", "搜索节点并聚焦分支", () => {
+    this.createToolbarButton("search", t("搜索节点并聚焦分支", "Search nodes and focus a branch"), () => {
       if (this.canvasController.presentationActive) this.canvasController.stopPresentation();
       new CrispMindSearchModal(this.app, this).open();
     });
 
-    this.createToolbarButton("presentation", "导图演示模式", () => {
-      if (!mindRequire(this.plugin, "演示模式")) return;
+    this.createToolbarButton("presentation", t("导图演示模式", "Presentation mode"), () => {
+      if (!mindRequire(this.plugin, t("演示模式", "Presentation mode"))) return;
       if (this.canvasController.presentationActive) this.canvasController.stopPresentation();
       new CrispMindPresentationModal(this.app, this).open();
     });
 
-    this.createToolbarButton("list-tree", "大纲侧栏", () => {
+    this.createToolbarButton("list-tree", t("大纲侧栏", "Outline sidebar"), () => {
       const panel = this.outlinePanelEl;
       panel.style.display = panel.style.display === "none" ? "flex" : "none";
       if (panel.style.display !== "none") {
@@ -5205,8 +5216,8 @@ class CrispMindEditView extends TextFileView {
       }
     });
 
-    this.createToolbarButton("panel-right", "节点样式与备注", () => {
-      if (!mindRequire(this.plugin, "节点样式与备注")) return;
+    this.createToolbarButton("panel-right", t("节点样式与备注", "Node style and notes"), () => {
+      if (!mindRequire(this.plugin, t("节点样式与备注", "Node style and notes"))) return;
       if (this.inspectorOpen) this.closeInspector();
       else this.openInspector();
     });
@@ -5214,28 +5225,28 @@ class CrispMindEditView extends TextFileView {
     this.createToolbarDivider();
 
     // Extract to ANKS Topic Note
-    if (!this.readOnly) this.createToolbarButton("external-link", "提取分支为同目录独立笔记", () => {
+    if (!this.readOnly) this.createToolbarButton("external-link", t("提取分支为同目录独立笔记", "Extract branch to a note in the same folder"), () => {
       this.extractCurrentNodeToTopic();
     });
 
-    this.createToolbarButton("history", "快照与恢复", () => {
-      if (!mindRequire(this.plugin, "快照与恢复")) return;
+    this.createToolbarButton("history", t("快照与恢复", "Snapshots and restore"), () => {
+      if (!mindRequire(this.plugin, t("快照与恢复", "Snapshots and restore"))) return;
       void this.showRecovery();
     });
-    if (!this.readOnly) this.createToolbarButton("save", "保存 / 冲突处理", (e) => {
+    if (!this.readOnly) this.createToolbarButton("save", t("保存 / 冲突处理", "Save / resolve conflicts"), (e) => {
       const menu = new Menu();
-      menu.addItem(i => i.setTitle("立即保存 / 重试").onClick(() => { void this.save(); }));
-      menu.addItem(i => i.setTitle("另存为独立副本").onClick(() => { void this.saveCopy(); }));
+      menu.addItem(i => i.setTitle(t("立即保存 / 重试", "Save now / retry")).onClick(() => { void this.save(); }));
+      menu.addItem(i => i.setTitle(t("另存为独立副本", "Save as separate copy")).onClick(() => { void this.saveCopy(); }));
       menu.showAtMouseEvent(e);
     });
     // Export Modal Trigger
-    this.createToolbarButton("download", "导出思维导图 (PNG / PDF / SVG)", () => {
-      if (!mindRequire(this.plugin, "导出思维导图")) return;
+    this.createToolbarButton("download", t("导出思维导图 (PNG / PDF / SVG)", "Export mind map (PNG / PDF / SVG)"), () => {
+      if (!mindRequire(this.plugin, t("导出思维导图", "Export mind map"))) return;
       new CrispMindExportModal(this.app, this).open();
     });
 
     // Operation Help & Shortcuts Modal Trigger
-    this.createToolbarButton("help-circle", "导图快捷键与操作帮助", () => {
+    this.createToolbarButton("help-circle", t("导图快捷键与操作帮助", "Mind map shortcuts and help"), () => {
       this.showInteractionHelp();
     });
   }
@@ -5264,43 +5275,43 @@ class CrispMindEditView extends TextFileView {
       this.handleSelectionChange();
     }
     const menu = new Menu();
-    menu.addItem(i => i.setTitle("编辑文本").setIcon("pencil").onClick(() => c.editNodeText(c.findNode(node.id))));
-    menu.addItem(i => i.setTitle("节点样式与备注").setIcon("sliders-horizontal").onClick(() => {
+    menu.addItem(i => i.setTitle(t("编辑文本", "Edit text")).setIcon("pencil").onClick(() => c.editNodeText(c.findNode(node.id))));
+    menu.addItem(i => i.setTitle(t("节点样式与备注", "Node style and notes")).setIcon("sliders-horizontal").onClick(() => {
       this.openInspector();
     }));
-    menu.addItem(i => i.setTitle("添加子主题 · Tab").setIcon("plus").onClick(() => c.addChildNode(node.id)));
-    menu.addItem(i => i.setTitle("添加同级主题 · Enter").setIcon("list-plus").onClick(() => c.addSiblingNode(node.id)));
-    if (node.children?.length) menu.addItem(i => i.setTitle(node.data.collapsed ? "展开分支 · F" : "折叠分支 · F").setIcon(node.data.collapsed ? "chevrons-up-down" : "chevrons-down-up").onClick(() => c.toggleCollapse(node.id)));
+    menu.addItem(i => i.setTitle(t("添加子主题 · Tab", "Add child topic · Tab")).setIcon("plus").onClick(() => c.addChildNode(node.id)));
+    menu.addItem(i => i.setTitle(t("添加同级主题 · Enter", "Add sibling topic · Enter")).setIcon("list-plus").onClick(() => c.addSiblingNode(node.id)));
+    if (node.children?.length) menu.addItem(i => i.setTitle(node.data.collapsed ? t("展开分支 · F", "Expand branch · F") : t("折叠分支 · F", "Collapse branch · F")).setIcon(node.data.collapsed ? "chevrons-up-down" : "chevrons-down-up").onClick(() => c.toggleCollapse(node.id)));
     const boundary = (c.docData.boundaries || []).find(item => item.nodeId === node.id);
     const summary = (c.docData.summaries || []).find(item => item.nodeId === node.id);
-    menu.addItem(i => i.setTitle(boundary ? "编辑边界" : "添加边界").setIcon("box-select").onClick(() => this.promptBoundary(node, boundary)));
-    menu.addItem(i => i.setTitle(summary ? "编辑概要" : "添加概要").setIcon("panel-top-dashed").onClick(() => this.promptSummary(node, summary)));
-    if (c.selectedNodeIds.size === 2) menu.addItem(i => i.setTitle("为选中节点建立关系").setIcon("git-branch").onClick(() => this.promptRelation(c.selectedNodes())));
-    menu.addItem(i => i.setTitle("设置 / 更换笔记链接").setIcon("link").onClick(() => this.editNodeLink(node.id)));
-    menu.addItem(i => i.setTitle("复制节点链接").setIcon("link-2").onClick(() => { void this.copyNodeLink(node.id); }));
-    menu.addItem(i => i.setTitle(node.data?.image ? "更换图片…" : "插入图片…").setIcon("image-plus").onClick(() => this.pickImage(node.id)));
+    menu.addItem(i => i.setTitle(boundary ? t("编辑边界", "Edit boundary") : t("添加边界", "Add boundary")).setIcon("box-select").onClick(() => this.promptBoundary(node, boundary)));
+    menu.addItem(i => i.setTitle(summary ? t("编辑概要", "Edit summary") : t("添加概要", "Add summary")).setIcon("panel-top-dashed").onClick(() => this.promptSummary(node, summary)));
+    if (c.selectedNodeIds.size === 2) menu.addItem(i => i.setTitle(t("为选中节点建立关系", "Create relation between selected nodes")).setIcon("git-branch").onClick(() => this.promptRelation(c.selectedNodes())));
+    menu.addItem(i => i.setTitle(t("设置 / 更换笔记链接", "Set / change note link")).setIcon("link").onClick(() => this.editNodeLink(node.id)));
+    menu.addItem(i => i.setTitle(t("复制节点链接", "Copy node link")).setIcon("link-2").onClick(() => { void this.copyNodeLink(node.id); }));
+    menu.addItem(i => i.setTitle(node.data?.image ? t("更换图片…", "Replace image…") : t("插入图片…", "Insert image…")).setIcon("image-plus").onClick(() => this.pickImage(node.id)));
     if (node.data?.image) {
-      if (this.imageFile(node.data.image.path)) menu.addItem(i => i.setTitle("查看大图").setIcon("maximize-2").onClick(() => this.openImagePreview(node.data.image.path)));
-      menu.addItem(i => i.setTitle("移除图片").setIcon("image-off").onClick(() => c.removeNodeImage(node.id)));
+      if (this.imageFile(node.data.image.path)) menu.addItem(i => i.setTitle(t("查看大图", "View full size")).setIcon("maximize-2").onClick(() => this.openImagePreview(node.data.image.path)));
+      menu.addItem(i => i.setTitle(t("移除图片", "Remove image")).setIcon("image-off").onClick(() => c.removeNodeImage(node.id)));
     }
     const linkedNote = mindNodeLink(node.data?.text || "", this.app.vault.getName());
     if (linkedNote) {
-      menu.addItem(i => i.setTitle("打开关联笔记").setIcon("file-text").onClick(() => {
+      menu.addItem(i => i.setTitle(t("打开关联笔记", "Open linked note")).setIcon("file-text").onClick(() => {
         void this.openLinkedNote(linkedNote.target);
       }));
-      menu.addItem(i => i.setTitle("在右侧分屏打开").setIcon("panel-right").onClick(() => {
+      menu.addItem(i => i.setTitle(t("在右侧分屏打开", "Open in right split")).setIcon("panel-right").onClick(() => {
         void this.openLinkedNote(linkedNote.target, "split");
       }));
     }
-    menu.addItem(i => i.setTitle("提炼当前分支为独立笔记").setIcon("external-link").onClick(() => {
+    menu.addItem(i => i.setTitle(t("提炼当前分支为独立笔记", "Extract this branch to a separate note")).setIcon("external-link").onClick(() => {
       void this.extractCurrentNodeToTopic();
     }));
     menu.addSeparator();
-    menu.addItem(i => i.setTitle("复制分支 · ⌘C").setIcon("copy").onClick(() => { void c.clipboardAction("copy"); }));
-    if (node.id !== c.docData.root.id) menu.addItem(i => i.setTitle("剪切分支 · ⌘X").setIcon("scissors").onClick(() => { void c.clipboardAction("cut"); }));
-    menu.addItem(i => i.setTitle("粘贴为子主题 · ⌘V").setIcon("clipboard-paste").onClick(() => { void c.clipboardAction("paste"); }));
+    menu.addItem(i => i.setTitle(t("复制分支 · ⌘C", "Copy branch · ⌘C")).setIcon("copy").onClick(() => { void c.clipboardAction("copy"); }));
+    if (node.id !== c.docData.root.id) menu.addItem(i => i.setTitle(t("剪切分支 · ⌘X", "Cut branch · ⌘X")).setIcon("scissors").onClick(() => { void c.clipboardAction("cut"); }));
+    menu.addItem(i => i.setTitle(t("粘贴为子主题 · ⌘V", "Paste as child topic · ⌘V")).setIcon("clipboard-paste").onClick(() => { void c.clipboardAction("paste"); }));
     menu.addSeparator();
-    if (node.id !== c.docData.root.id) menu.addItem(i => i.setTitle("删除分支 · 可撤销").setIcon("trash-2").onClick(() => c.deleteNode(node.id)));
+    if (node.id !== c.docData.root.id) menu.addItem(i => i.setTitle(t("删除分支 · 可撤销", "Delete branch · can be undone")).setIcon("trash-2").onClick(() => c.deleteNode(node.id)));
     menu.showAtMouseEvent(event);
   }
 
@@ -5311,26 +5322,26 @@ class CrispMindEditView extends TextFileView {
     const menu = new Menu();
     const linkedNote = mindNodeLink(node.data?.text || "", this.app.vault.getName());
     if (linkedNote) {
-      menu.addItem(i => i.setTitle("打开关联笔记").setIcon("file-text").onClick(() => {
+      menu.addItem(i => i.setTitle(t("打开关联笔记", "Open linked note")).setIcon("file-text").onClick(() => {
         void this.openLinkedNote(linkedNote.target);
       }));
-      menu.addItem(i => i.setTitle("在右侧分屏打开").setIcon("panel-right").onClick(() => {
+      menu.addItem(i => i.setTitle(t("在右侧分屏打开", "Open in right split")).setIcon("panel-right").onClick(() => {
         void this.openLinkedNote(linkedNote.target, "split");
       }));
     }
     if (node.data?.image && this.imageFile(node.data.image.path)) {
-      menu.addItem(i => i.setTitle("查看大图").setIcon("maximize-2").onClick(() => this.openImagePreview(node.data.image.path)));
+      menu.addItem(i => i.setTitle(t("查看大图", "View full size")).setIcon("maximize-2").onClick(() => this.openImagePreview(node.data.image.path)));
     }
     // Read-only views can share a link that already exists, but never write a new block id.
     if (node.data?.blockId || node.id === c.docData?.root?.id) {
-      menu.addItem(i => i.setTitle("复制节点链接").setIcon("link-2").onClick(() => { void this.copyNodeLink(node.id); }));
+      menu.addItem(i => i.setTitle(t("复制节点链接", "Copy node link")).setIcon("link-2").onClick(() => { void this.copyNodeLink(node.id); }));
     }
     if (node.children?.length) {
-      menu.addItem(i => i.setTitle(c.isNodeExpanded(node) ? "折叠分支 · F" : "展开分支 · F")
+      menu.addItem(i => i.setTitle(c.isNodeExpanded(node) ? t("折叠分支 · F", "Collapse branch · F") : t("展开分支 · F", "Expand branch · F"))
         .setIcon(c.isNodeExpanded(node) ? "chevrons-down-up" : "chevrons-up-down")
         .onClick(() => c.toggleCollapse(node.id)));
     }
-    menu.addItem(i => i.setTitle("复制分支 · ⌘C").setIcon("copy").onClick(() => {
+    menu.addItem(i => i.setTitle(t("复制分支 · ⌘C", "Copy branch · ⌘C")).setIcon("copy").onClick(() => {
       c.setSelectionState([node.id], node.id);
       void c.clipboardAction("copy");
     }));
@@ -5345,8 +5356,8 @@ class CrispMindEditView extends TextFileView {
     // Quick Add Child (+)
     const addChildBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn" });
     setIcon(addChildBtn.createSpan({ cls: "crisp-mind-action-icon" }), "plus");
-    addChildBtn.createSpan({ text: "子主题" });
-    addChildBtn.setAttribute("aria-label", "添加子主题 (Tab)");
+    addChildBtn.createSpan({ text: t("子主题", "Child") });
+    addChildBtn.setAttribute("aria-label", t("添加子主题 (Tab)", "Add child topic (Tab)"));
     addChildBtn.addEventListener("click", () => {
       this.canvasController.addChildNode(node.id, true);
     });
@@ -5355,8 +5366,8 @@ class CrispMindEditView extends TextFileView {
     if (node.id !== this.canvasController.docData.root.id) {
       const addSiblingBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn" });
       setIcon(addSiblingBtn.createSpan({ cls: "crisp-mind-action-icon" }), "corner-down-left");
-      addSiblingBtn.createSpan({ text: "同级" });
-      addSiblingBtn.setAttribute("aria-label", "添加同级主题 (Enter)");
+      addSiblingBtn.createSpan({ text: t("同级", "Sibling") });
+      addSiblingBtn.setAttribute("aria-label", t("添加同级主题 (Enter)", "Add sibling topic (Enter)"));
       addSiblingBtn.addEventListener("click", () => {
         this.canvasController.addSiblingNode(node.id, true);
       });
@@ -5368,9 +5379,9 @@ class CrispMindEditView extends TextFileView {
       const isDone = /^\[x\]\s/i.test(node.data.text);
       todoBtn.innerHTML = "";
       setIcon(todoBtn.createSpan({ cls: "crisp-mind-action-icon" }), isDone ? "square-check" : "square");
-      todoBtn.createSpan({ text: isDone ? "已完成" : "待办" });
+      todoBtn.createSpan({ text: isDone ? t("已完成", "Done") : t("待办", "To do") });
       todoBtn.setAttribute("aria-pressed", String(isDone));
-      todoBtn.setAttribute("aria-label", isDone ? "标记为未完成" : "标记为已完成");
+      todoBtn.setAttribute("aria-label", isDone ? t("标记为未完成", "Mark as not done") : t("标记为已完成", "Mark as done"));
     };
     updateTodoButtonState();
     todoBtn.addEventListener("click", () => {
@@ -5390,8 +5401,8 @@ class CrispMindEditView extends TextFileView {
     const linkBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn" });
     setIcon(linkBtn.createSpan({ cls: "crisp-mind-action-icon" }), "link");
     const link = mindNodeLink(node.data.text, this.app.vault.getName());
-    linkBtn.createSpan({ text: link ? "打开笔记" : "链接" });
-    linkBtn.setAttribute("aria-label", link ? `打开 ${link.target}` : "链接到笔记：搜索或粘贴 Obsidian 地址");
+    linkBtn.createSpan({ text: link ? t("打开笔记", "Open note") : t("链接", "Link") });
+    linkBtn.setAttribute("aria-label", link ? t(`打开 ${link.target}`, `Open ${link.target}`) : t("链接到笔记：搜索或粘贴 Obsidian 地址", "Link to a note: search or paste an Obsidian URL"));
     linkBtn.addEventListener("click", () => {
       if (link) this.canvasController.options.onOpenLink(link.target);
       else this.editNodeLink(node.id);
@@ -5400,14 +5411,14 @@ class CrispMindEditView extends TextFileView {
     // Quick Edit
     const editBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn" });
     setIcon(editBtn.createSpan({ cls: "crisp-mind-action-icon" }), "pencil");
-    editBtn.createSpan({ text: "编辑" });
-    editBtn.setAttribute("aria-label", "编辑文本 (Space)");
+    editBtn.createSpan({ text: t("编辑", "Edit") });
+    editBtn.setAttribute("aria-label", t("编辑文本 (Space)", "Edit text (Space)"));
     editBtn.addEventListener("click", () => {
       this.canvasController.editNodeText(node);
     });
 
-    const moreBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn", text: "更多" });
-    moreBtn.setAttribute("aria-label", "分支操作：折叠、复制、粘贴、删除");
+    const moreBtn = this.islandEl.createEl("button", { cls: "crisp-mind-island-btn", text: t("更多", "More") });
+    moreBtn.setAttribute("aria-label", t("分支操作：折叠、复制、粘贴、删除", "Branch actions: collapse, copy, paste, delete"));
     moreBtn.addEventListener("click", e => this.showNodeMenu(this.canvasController.findNode(node.id), e));
 
     // Measure after labels are mounted; keep the entire toolbar inside its pane.
@@ -5428,13 +5439,13 @@ class CrispMindEditView extends TextFileView {
       const hash = target.indexOf("#");
       const path = hash < 0 ? target : target.slice(0, hash);
       const file = this.app.metadataCache.getFirstLinkpathDest(path, this.file?.path || "");
-      if (!file) { new Notice("找不到链接的笔记，请检查路径或重新设置链接"); return; }
+      if (!file) { new Notice(t("找不到链接的笔记，请检查路径或重新设置链接", "Linked note not found; check the path or set the link again")); return; }
       const leaf = pane === "split"
         ? this.app.workspace.getLeaf("split", "vertical")
         : this.app.workspace.getLeaf("tab");
       await leaf.openFile(file, {active: true, eState: hash < 0 ? {} : {subpath: target.slice(hash)}});
       await this.app.workspace.revealLeaf(leaf);
-    } catch (error) { new Notice(`无法打开笔记：${error.message}`); }
+    } catch (error) { new Notice(t(`无法打开笔记：${error.message}`, `Cannot open note: ${error.message}`)); }
   }
 
   // ---- Note hover preview ----
@@ -5528,7 +5539,7 @@ class CrispMindEditView extends TextFileView {
     if (!c || c.options.readOnly || !file) return false;
     const size = await this.readImageSize(this.app.vault.getResourcePath(file));
     if (this.canvasController !== c || this.file !== sourceFile || c.destroyed || !c.findNode(nodeId)) {
-      new Notice("导图已切换，图片未插入");
+      new Notice(t("导图已切换，图片未插入", "The mind map changed; image not inserted"));
       return false;
     }
     const changed = c.setNodeImage(nodeId, size ? { path: file.path, ...size } : { path: file.path });
@@ -5537,20 +5548,20 @@ class CrispMindEditView extends TextFileView {
   }
 
   async saveImageAttachment(buffer, fileName) {
-    if (!this.file) throw Error("导图尚未保存到仓库");
+    if (!this.file) throw Error(t("导图尚未保存到仓库", "The mind map has not been saved to the vault"));
     const path = await this.app.fileManager.getAvailablePathForAttachment(fileName, this.file.path);
     return this.app.vault.createBinary(path, buffer);
   }
 
   async insertPastedImage(blob, nodeId) {
-    if (this.readOnly || !mindRequire(this.plugin, "插入图片")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("插入图片", "Insert image"))) return;
     try {
       const ext = ({ "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg", "image/bmp": "bmp", "image/avif": "avif" })[blob.type] || "png";
       const d = new Date(), pad = n => String(n).padStart(2, "0");
       const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
       const file = await this.saveImageAttachment(await blob.arrayBuffer(), `Pasted image ${stamp}.${ext}`);
       await this.attachImageFile(nodeId, file);
-    } catch (error) { new Notice(`粘贴图片失败：${error.message}`); }
+    } catch (error) { new Notice(t(`粘贴图片失败：${error.message}`, `Failed to paste image: ${error.message}`)); }
   }
 
   readClipboardImageFiles() {
@@ -5567,7 +5578,7 @@ class CrispMindEditView extends TextFileView {
 
   // Files already inside this vault are linked as they are; anything else is copied in as an attachment.
   async insertImageFilesFromDisk(paths, nodeId) {
-    if (this.readOnly || !mindRequire(this.plugin, "插入图片")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("插入图片", "Insert image"))) return;
     try {
       const path = paths[0];
       const base = this.app.vault.adapter?.getBasePath?.()?.replace(/[\\/]+$/, "");
@@ -5579,8 +5590,8 @@ class CrispMindEditView extends TextFileView {
         const file = await this.saveImageAttachment(data, path.split(/[\\/]/).pop());
         await this.attachImageFile(nodeId, file);
       }
-      if (paths.length > 1) new Notice(`一个节点只能放一张图片，已插入第一张（共 ${paths.length} 张）`);
-    } catch (error) { new Notice(`粘贴图片失败：${error.message}`); }
+      if (paths.length > 1) new Notice(t(`一个节点只能放一张图片，已插入第一张（共 ${paths.length} 张）`, `A node can hold only one image; inserted the first of ${paths.length}`));
+    } catch (error) { new Notice(t(`粘贴图片失败：${error.message}`, `Failed to paste image: ${error.message}`)); }
   }
 
   draggedVaultImage() {
@@ -5591,37 +5602,37 @@ class CrispMindEditView extends TextFileView {
   }
 
   async insertDroppedImage(dataTransfer, nodeId) {
-    if (this.readOnly || !mindRequire(this.plugin, "插入图片")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("插入图片", "Insert image"))) return;
     try {
       const vaultFile = this.draggedVaultImage();
       if (vaultFile) { await this.attachImageFile(nodeId, vaultFile); return; }
       const external = [...(dataTransfer?.files || [])].find(f => /^image\//.test(f.type) || isMindImagePath(f.name));
-      if (!external) { new Notice("只能拖入图片文件"); return; }
+      if (!external) { new Notice(t("只能拖入图片文件", "Only image files can be dropped")); return; }
       const name = isMindImagePath(external.name) ? external.name : `${external.name || "image"}.png`;
       const file = await this.saveImageAttachment(await external.arrayBuffer(), name);
       await this.attachImageFile(nodeId, file);
-    } catch (error) { new Notice(`插入图片失败：${error.message}`); }
+    } catch (error) { new Notice(t(`插入图片失败：${error.message}`, `Failed to insert image: ${error.message}`)); }
   }
 
   pickImage(nodeId) {
-    if (this.readOnly || !mindRequire(this.plugin, "插入图片")) return;
+    if (this.readOnly || !mindRequire(this.plugin, t("插入图片", "Insert image"))) return;
     const owner = this;
     const files = this.app.vault.getFiles()
       .filter(file => isMindImagePath(file.path))
       .sort((a, b) => (b.stat?.mtime || 0) - (a.stat?.mtime || 0));
-    if (!files.length) { new Notice("仓库里还没有图片；可以直接粘贴截图或拖入图片"); return; }
+    if (!files.length) { new Notice(t("仓库里还没有图片；可以直接粘贴截图或拖入图片", "No images in the vault yet; paste a screenshot or drop an image")); return; }
     const picker = new (class extends FuzzySuggestModal {
       getItems() { return files; }
       getItemText(file) { return file.path; }
       onChooseItem(file) { void owner.attachImageFile(nodeId, file); }
     })(this.app);
-    picker.setPlaceholder("搜索图片名称或路径（也可以直接粘贴截图、拖入图片）");
+    picker.setPlaceholder(t("搜索图片名称或路径（也可以直接粘贴截图、拖入图片）", "Search image name or path (you can also paste a screenshot or drop an image)"));
     picker.open();
   }
 
   openImagePreview(path) {
     const file = this.imageFile(path);
-    if (!file) { new Notice(`找不到图片：${path}`); return; }
+    if (!file) { new Notice(t(`找不到图片：${path}`, `Image not found: ${path}`)); return; }
     new CrispMindImageModal(this.app, file).open();
   }
 
@@ -5660,7 +5671,7 @@ class CrispMindEditView extends TextFileView {
     this.promptWikilink(link => {
       if (this.canvasController !== c || this.file !== sourceFile || c.destroyed ||
           c.findNode(id)?.data.text !== originalText || c.options.readOnly || c.editor) {
-        new Notice("导图或节点状态已变化，请重新添加链接");
+        new Notice(t("导图或节点状态已变化，请重新添加链接", "The mind map or node changed; add the link again"));
         return;
       }
       c.transact(() => {
@@ -5673,10 +5684,10 @@ class CrispMindEditView extends TextFileView {
 
   promptWikilink(callback) {
     const modal = new Modal(this.app);
-    modal.titleEl.setText("链接到笔记");
-    modal.contentEl.createEl("p", {text:"选择当前仓库的笔记，或粘贴 obsidian://open 地址。添加后，点击节点下划线文字即可在新标签页打开。"});
+    modal.titleEl.setText(t("链接到笔记", "Link to note"));
+    modal.contentEl.createEl("p", {text:t("选择当前仓库的笔记，或粘贴 obsidian://open 地址。添加后，点击节点下划线文字即可在新标签页打开。", "Choose a note in this vault, or paste an obsidian://open URL. After adding, click the underlined node text to open it in a new tab.")});
     let value = "";
-    new Setting(modal.contentEl).setName("笔记路径或 Obsidian 地址").addText(text => {
+    new Setting(modal.contentEl).setName(t("笔记路径或 Obsidian 地址", "Note path or Obsidian URL")).addText(text => {
       text.setPlaceholder("obsidian://open?vault=…&file=…").onChange(input => value = input);
       text.inputEl.style.width = "100%";
     });
@@ -5684,25 +5695,25 @@ class CrispMindEditView extends TextFileView {
     const apply = () => {
       try {
         let link = normalizeMindLinkText(value.trim(), this.app.vault.getName());
-        if (!link) throw Error("请先输入地址或选择笔记");
+        if (!link) throw Error(t("请先输入地址或选择笔记", "Enter a URL or choose a note first"));
         const target = mindNodeLink(link)?.target || link;
         const file = this.app.metadataCache.getFirstLinkpathDest(target.split("#")[0], this.file?.path || "");
-        if (!file) throw Error("当前仓库找不到该笔记，请检查路径");
+        if (!file) throw Error(t("当前仓库找不到该笔记，请检查路径", "Note not found in this vault; check the path"));
         if (!mindNodeLink(link)) link = `[[${target.replace(/\.md$/i, "")}|${file.basename}]]`;
         callback(link); modal.close();
       } catch (error) { errorEl.textContent = error.message; }
     };
     new Setting(modal.contentEl)
-      .addButton(button => button.setButtonText("搜索笔记").onClick(() => {
+      .addButton(button => button.setButtonText(t("搜索笔记", "Search notes")).onClick(() => {
         const owner = this;
         const picker = new (class extends FuzzySuggestModal {
           getItems() { return owner.app.vault.getMarkdownFiles(); }
           getItemText(file) { return file.path; }
           onChooseItem(file) { callback(`[[${file.path.replace(/\.md$/i, "")}|${file.basename}]]`); modal.close(); }
         })(this.app);
-        picker.setPlaceholder("搜索笔记名称或路径"); picker.open();
+        picker.setPlaceholder(t("搜索笔记名称或路径", "Search note name or path")); picker.open();
       }))
-      .addButton(button => button.setButtonText("添加链接").setCta().onClick(apply));
+      .addButton(button => button.setButtonText(t("添加链接", "Add link")).setCta().onClick(apply));
     modal.open();
   }
 
@@ -5712,7 +5723,7 @@ class CrispMindEditView extends TextFileView {
     controller.commitEditor?.();
     const selectedId = controller.selectedNodeId;
     if (!selectedId) {
-      new Notice("请先选中要提炼的分支节点");
+      new Notice(t("请先选中要提炼的分支节点", "Select a branch node to extract first"));
       return;
     }
     const node = controller.findNode(selectedId);
@@ -5733,15 +5744,15 @@ class CrispMindEditView extends TextFileView {
       if (this.canvasController !== controller || this.file !== sourceFile || controller.destroyed ||
           this.readOnly || controller.options.readOnly || controller.editor || !current ||
           JSON.stringify(cleanMindData(current)) !== snapshot) {
-        new Notice(`笔记已创建：${targetPath}；原导图或节点状态已变化，未替换节点`, 8000);
+        new Notice(t(`笔记已创建：${targetPath}；原导图或节点状态已变化，未替换节点`, `Note created: ${targetPath}; the mind map or node changed, so the node was not replaced`), 8000);
         return;
       }
       controller.transact(() => {
         current.data.text = this.app.fileManager.generateMarkdownLink(file, sourceFile.path);
       });
-      new Notice(`已成功提炼并沉淀为笔记：${targetPath}`);
+      new Notice(t(`已成功提炼并沉淀为笔记：${targetPath}`, `Branch extracted to note: ${targetPath}`));
     } catch (e) {
-      new Notice(`提炼失败：${e.message}`);
+      new Notice(t(`提炼失败：${e.message}`, `Extraction failed: ${e.message}`));
     }
   }
 
@@ -5865,17 +5876,17 @@ class CrispMindEmbed extends Component {
     wrap.style.height = "";
     wrap.addClass("is-message");
     wrap.createSpan({ cls: "crisp-mind-embed-message", text });
-    const button = wrap.createEl("button", { text: "打开导图" });
+    const button = wrap.createEl("button", { text: t("打开导图", "Open mind map") });
     button.addEventListener("click", () => this.openMap());
   }
 
   async loadFile() {
-    if (!mindEntitled(this.plugin)) { this.renderMessage(`Crisp Mind 未激活 · ${this.file.basename.replace(/\.mind$/, "")}`); return; }
+    if (!mindEntitled(this.plugin)) { this.renderMessage(t(`Crisp Mind 未激活 · ${this.file.basename.replace(/\.mind$/, "")}`, `Crisp Mind is not activated · ${this.file.basename.replace(/\.mind$/, "")}`)); return; }
     let raw;
-    try { raw = await this.app.vault.cachedRead(this.file); } catch (_) { this.renderMessage("读取导图失败"); return; }
+    try { raw = await this.app.vault.cachedRead(this.file); } catch (_) { this.renderMessage(t("读取导图失败", "Failed to read the mind map")); return; }
     const warning = inspectMindSource(raw);
-    if (warning && /损坏|超过安全/.test(warning)) { this.renderMessage(warning); return; }
-    try { this.data = parseMindMarkdown(raw).data; } catch (_) { this.renderMessage("导图数据损坏"); return; }
+    if (warning && /损坏|超过安全|corrupt|safe reading limit/i.test(warning)) { this.renderMessage(warning); return; }
+    try { this.data = parseMindMarkdown(raw).data; } catch (_) { this.renderMessage(t("导图数据损坏", "Mind map data is corrupted")); return; }
     const wrap = this.frame();
     wrap.removeClass("is-message");
     if (this.canvas) { this.renderCanvas(); return; }
@@ -5922,7 +5933,7 @@ class CrispMindEmbed extends Component {
       canvas.branchFocusId = focusId;
       canvas.render();
     }
-    const open = wrap.createEl("button", { cls: "crisp-mind-embed-open clickable-icon", attr: { "aria-label": "在 Crisp Mind 中打开", "data-tooltip-position": "top" } });
+    const open = wrap.createEl("button", { cls: "crisp-mind-embed-open clickable-icon", attr: { "aria-label": t("在 Crisp Mind 中打开", "Open in Crisp Mind"), "data-tooltip-position": "top" } });
     setIcon(open, "maximize-2");
     open.addEventListener("click", () => this.openMap());
     wrap.addEventListener("pointerdown", () => { this.active = true; wrap.addClass("is-active"); });
@@ -6127,7 +6138,7 @@ class CrispMindExporter {
       };
       img.onerror = (err) => {
         URL.revokeObjectURL(url);
-        reject(new Error("SVG 渲染失败：" + err));
+        reject(new Error(t("SVG 渲染失败：", "SVG rendering failed: ") + err));
       };
       img.src = url;
     });
@@ -6165,7 +6176,7 @@ class CrispMindExporter {
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        reject(new Error("SVG 转 PDF 栅格化失败"));
+        reject(new Error(t("SVG 转 PDF 栅格化失败", "Failed to rasterize SVG for PDF")));
       };
       img.src = url;
     });
@@ -6243,7 +6254,7 @@ async function saveMindExport(app, view, baseName, format, dataBuffer) {
   const ab = dataBuffer instanceof ArrayBuffer ? dataBuffer : dataBuffer.buffer;
   if (typeof app.vault.createBinary === "function") await app.vault.createBinary(targetPath, ab);
   else await app.vault.adapter.writeBinary(targetPath, ab);
-  new Notice(`导图已成功导出至：${targetPath}`);
+  new Notice(t(`导图已成功导出至：${targetPath}`, `Mind map exported to: ${targetPath}`));
   return targetPath;
 }
 
@@ -6259,7 +6270,7 @@ async function exportMindToVault(app, view, format) {
     else data = new TextEncoder().encode((await exporter.toSvgWithImages({ transparent: false })).svgString).buffer;
     return await saveMindExport(app, view, baseName, format, data);
   } catch (error) {
-    new Notice(`导出失败：${error.message || error}`, 8000);
+    new Notice(t(`导出失败：${error.message || error}`, `Export failed: ${error.message || error}`), 8000);
     return null;
   }
 }
@@ -6289,16 +6300,16 @@ class CrispMindExportModal extends Modal {
     contentEl.empty();
     contentEl.classList.add("crisp-mind-export-modal");
 
-    contentEl.createEl("h3", { text: "导出思维导图", cls: "crisp-mind-modal__title" });
-    contentEl.createEl("p", { cls: "crisp-mind-modal__desc", text: "选择导出格式与质量，直接保存到笔记库目录或下载到本地。" });
+    contentEl.createEl("h3", { text: t("导出思维导图", "Export mind map"), cls: "crisp-mind-modal__title" });
+    contentEl.createEl("p", { cls: "crisp-mind-modal__desc", text: t("选择导出格式与质量，直接保存到笔记库目录或下载到本地。", "Choose the export format and quality, then save into the vault or download locally.") });
 
     const formatSetting = new Setting(contentEl)
-      .setName("导出格式")
-      .setDesc("PNG 与 PDF 为高清位图（PDF 内嵌 2x 栅格图，非矢量），SVG 为可无损缩放的矢量图形。")
+      .setName(t("导出格式", "Export format"))
+      .setDesc(t("PNG 与 PDF 为高清位图（PDF 内嵌 2x 栅格图，非矢量），SVG 为可无损缩放的矢量图形。", "PNG and PDF are high-resolution raster images (PDF embeds a 2x raster, not vector); SVG is a lossless, scalable vector graphic."))
       .addDropdown(dd => {
-        dd.addOption("png", "PNG 高清图片 (位图)")
-          .addOption("pdf", "PDF 文档 (2x 栅格，打印/分享)")
-          .addOption("svg", "SVG 矢量图形 (无损/设计)")
+        dd.addOption("png", t("PNG 高清图片 (位图)", "PNG high-res image (raster)"))
+          .addOption("pdf", t("PDF 文档 (2x 栅格，打印/分享)", "PDF document (2x raster, for print/share)"))
+          .addOption("svg", t("SVG 矢量图形 (无损/设计)", "SVG vector graphic (lossless/design)"))
           .setValue(this.selectedFormat)
           .onChange(val => {
             this.selectedFormat = val;
@@ -6308,50 +6319,50 @@ class CrispMindExportModal extends Modal {
       });
 
     const scaleSetting = new Setting(contentEl)
-      .setName("渲染分辨率")
-      .setDesc("输出图片的分辨率倍率。推荐 2x 兼顾锐利清晰与文件体积。")
+      .setName(t("渲染分辨率", "Render resolution"))
+      .setDesc(t("输出图片的分辨率倍率。推荐 2x 兼顾锐利清晰与文件体积。", "Resolution multiplier of the output image. 2x balances sharpness and file size."))
       .addDropdown(dd => {
-        dd.addOption("1", "1x (标清)")
-          .addOption("2", "2x (高清 Retina 推荐)")
-          .addOption("3", "3x (超清印刷级)")
+        dd.addOption("1", t("1x (标清)", "1x (standard)"))
+          .addOption("2", t("2x (高清 Retina 推荐)", "2x (HD Retina, recommended)"))
+          .addOption("3", t("3x (超清印刷级)", "3x (ultra HD, print quality)"))
           .setValue(String(this.scale))
           .onChange(val => { this.scale = Number(val); });
       });
 
     const transSetting = new Setting(contentEl)
-      .setName("透明背景")
-      .setDesc("导出为无背景透明图，便于贴入 Keynote、Notion 或公众号小红书排版。")
+      .setName(t("透明背景", "Transparent background"))
+      .setDesc(t("导出为无背景透明图，便于贴入 Keynote、Notion 或公众号小红书排版。", "Export with a transparent background, handy for pasting into Keynote, Notion or social posts."))
       .addToggle(toggle => {
         toggle.setValue(this.transparent).onChange(val => { this.transparent = val; });
       });
 
     const btnContainer = contentEl.createDiv({ cls: "crisp-mind-modal__actions" });
 
-    const saveVaultBtn = btnContainer.createEl("button", { cls: "mod-cta", text: "保存至笔记库目录" });
+    const saveVaultBtn = btnContainer.createEl("button", { cls: "mod-cta", text: t("保存至笔记库目录", "Save to vault folder") });
     saveVaultBtn.addEventListener("click", async () => {
       saveVaultBtn.disabled = true;
-      saveVaultBtn.textContent = "正在生成…";
+      saveVaultBtn.textContent = t("正在生成…", "Generating…");
       try {
         await this.handleExport("vault");
         this.close();
       } catch (err) {
-        new Notice("导出失败：" + err.message);
+        new Notice(t("导出失败：", "Export failed: ") + err.message);
         saveVaultBtn.disabled = false;
-        saveVaultBtn.textContent = "保存至笔记库目录";
+        saveVaultBtn.textContent = t("保存至笔记库目录", "Save to vault folder");
       }
     });
 
-    const downloadBtn = btnContainer.createEl("button", { text: "直接下载到本地" });
+    const downloadBtn = btnContainer.createEl("button", { text: t("直接下载到本地", "Download to this device") });
     downloadBtn.addEventListener("click", async () => {
       downloadBtn.disabled = true;
-      downloadBtn.textContent = "正在生成…";
+      downloadBtn.textContent = t("正在生成…", "Generating…");
       try {
         await this.handleExport("download");
         this.close();
       } catch (err) {
-        new Notice("导出失败：" + err.message);
+        new Notice(t("导出失败：", "Export failed: ") + err.message);
         downloadBtn.disabled = false;
-        downloadBtn.textContent = "直接下载到本地";
+        downloadBtn.textContent = t("直接下载到本地", "Download to this device");
       }
     });
   }
@@ -6390,7 +6401,7 @@ class CrispMindExportModal extends Modal {
       a.click();
       // Revoking synchronously can cancel the download before the browser has read the blob.
       window.setTimeout(() => URL.revokeObjectURL(href), 60000);
-      new Notice(`已开始下载：${fileName}`);
+      new Notice(t(`已开始下载：${fileName}`, `Download started: ${fileName}`));
     }
   }
 
@@ -6424,8 +6435,8 @@ class CrispMindImageModal extends Modal {
     }, { passive: false });
     img.addEventListener("dblclick", () => { scale = 1; apply(); });
     const actions = this.contentEl.createDiv({ cls: "crisp-mind-image-actions" });
-    actions.createSpan({ cls: "crisp-mind-image-hint", text: "滚轮缩放 · 双击复原 · Esc 关闭" });
-    actions.createEl("button", { text: "在新标签页打开" }).addEventListener("click", async () => {
+    actions.createSpan({ cls: "crisp-mind-image-hint", text: t("滚轮缩放 · 双击复原 · Esc 关闭", "Scroll to zoom · double-click to reset · Esc to close") });
+    actions.createEl("button", { text: t("在新标签页打开", "Open in new tab") }).addEventListener("click", async () => {
       this.close();
       const leaf = this.app.workspace.getLeaf("tab");
       await leaf.openFile(this.file, { active: true });
@@ -6447,16 +6458,16 @@ class CrispMindPromptModal extends Modal {
   onOpen() {
     this.contentEl.empty();
     this.contentEl.addClass("crisp-mind-prompt-modal");
-    this.contentEl.createEl("h3", { text: this.options.title || "输入内容", cls: "crisp-mind-modal__title" });
+    this.contentEl.createEl("h3", { text: this.options.title || t("输入内容", "Enter text"), cls: "crisp-mind-modal__title" });
     this.inputEl = this.contentEl.createEl("input", {
       cls: "crisp-mind-prompt-input",
-      attr: { type: "text", placeholder: this.options.placeholder || "", "aria-label": this.options.title || "输入内容" }
+      attr: { type: "text", placeholder: this.options.placeholder || "", "aria-label": this.options.title || t("输入内容", "Enter text") }
     });
     this.inputEl.value = this.options.value || "";
     const actions = this.contentEl.createDiv({ cls: "crisp-mind-modal__actions" });
-    const cancel = actions.createEl("button", { text: "取消" });
+    const cancel = actions.createEl("button", { text: t("取消", "Cancel") });
     cancel.addEventListener("click", () => this.close());
-    const confirm = actions.createEl("button", { cls: "mod-cta", text: "确定" });
+    const confirm = actions.createEl("button", { cls: "mod-cta", text: t("确定", "OK") });
     confirm.addEventListener("click", () => {
       const value = this.inputEl.value.trim();
       this.close();
@@ -6493,15 +6504,15 @@ class CrispMindSearchModal extends Modal {
   onOpen() {
     this.contentEl.empty();
     this.contentEl.addClass("crisp-mind-search-modal");
-    this.contentEl.createEl("h3", { text: "搜索节点", cls: "crisp-mind-modal__title" });
+    this.contentEl.createEl("h3", { text: t("搜索节点", "Search nodes"), cls: "crisp-mind-modal__title" });
     this.contentEl.createEl("p", {
       cls: "crisp-mind-modal__desc",
-      text: "查找节点并聚焦所在分支。聚焦只改变当前视图，不修改原来的折叠结构。"
+      text: t("查找节点并聚焦所在分支。聚焦只改变当前视图，不修改原来的折叠结构。", "Find a node and focus its branch. Focusing only changes this view, not the collapsed structure.")
     });
 
     this.inputEl = this.contentEl.createEl("input", {
       cls: "crisp-mind-search-input",
-      attr: { type: "search", placeholder: "输入节点文字…", "aria-label": "搜索节点文字" }
+      attr: { type: "search", placeholder: t("输入节点文字…", "Type node text…"), "aria-label": t("搜索节点文字", "Search node text") }
     });
     this.statusEl = this.contentEl.createDiv({ cls: "crisp-mind-search-status" });
     this.resultsEl = this.contentEl.createDiv({ cls: "crisp-mind-search-results" });
@@ -6528,25 +6539,25 @@ class CrispMindSearchModal extends Modal {
     this.resultsEl.empty();
 
     if (!query.trim()) {
-      this.statusEl.textContent = "输入关键词后显示匹配节点与所属路径。";
+      this.statusEl.textContent = t("输入关键词后显示匹配节点与所属路径。", "Matching nodes and their paths appear after you type a keyword.");
       return;
     }
-    this.statusEl.textContent = results.length ? `找到 ${results.length} 个节点` : "没有找到匹配节点";
+    this.statusEl.textContent = results.length ? t(`找到 ${results.length} 个节点`, `${results.length} node(s) found`) : t("没有找到匹配节点", "No matching nodes");
     if (!results.length) return;
 
     for (const result of results) {
       const button = this.resultsEl.createEl("button", {
         cls: "crisp-mind-search-result",
-        attr: { type: "button", "aria-label": `聚焦 ${result.text}` }
+        attr: { type: "button", "aria-label": t(`聚焦 ${result.text}`, `Focus ${result.text}`) }
       });
       const title = button.createDiv({ cls: "crisp-mind-search-result__text", text: result.text });
       if (result.image) {
-        const mark = title.createSpan({ cls: "crisp-mind-image-mark", attr: { "aria-label": `含图片 ${result.image.split("/").pop()}` } });
+        const mark = title.createSpan({ cls: "crisp-mind-image-mark", attr: { "aria-label": t(`含图片 ${result.image.split("/").pop()}`, `Has image ${result.image.split("/").pop()}`) } });
         setIcon(mark, "image");
       }
       button.createDiv({
         cls: "crisp-mind-search-result__path",
-        text: result.path.slice(0, -1).join("  /  ") || "中心主题"
+        text: result.path.slice(0, -1).join("  /  ") || t("中心主题", "Central topic")
       });
       button.addEventListener("click", () => {
         this.close();
@@ -6581,14 +6592,14 @@ class CrispMindPresentationModal extends Modal {
 
   render() {
     this.contentEl.empty();
-    this.contentEl.createEl("h3", { text: "导图演示", cls: "crisp-mind-modal__title" });
+    this.contentEl.createEl("h3", { text: t("导图演示", "Mind map presentation"), cls: "crisp-mind-modal__title" });
     this.contentEl.createEl("p", {
       cls: "crisp-mind-modal__desc",
-      text: "选择节点并安排讲解顺序。每一步的备注只在这里显示，播放时不会出现在画布上。"
+      text: t("选择节点并安排讲解顺序。每一步的备注只在这里显示，播放时不会出现在画布上。", "Choose nodes and set the speaking order. Each step's note is shown only here, not on the canvas during playback.")
     });
 
     const addRow = this.contentEl.createDiv({ cls: "crisp-mind-presentation-toolbar" });
-    const addButton = addRow.createEl("button", { cls: "mod-cta", text: "添加当前节点" });
+    const addButton = addRow.createEl("button", { cls: "mod-cta", text: t("添加当前节点", "Add current node") });
     addButton.disabled = this.view.readOnly || !this.view.canvasController.selectedNodeId;
     addButton.addEventListener("click", () => {
       const controller = this.view.canvasController;
@@ -6599,13 +6610,13 @@ class CrispMindPresentationModal extends Modal {
       this.render();
     });
 
-    const playButton = addRow.createEl("button", { text: "播放演示" });
+    const playButton = addRow.createEl("button", { text: t("播放演示", "Play presentation") });
     playButton.disabled = this.steps.length === 0;
     playButton.addEventListener("click", () => {
       this.commit();
       this.close();
       if (!this.view.canvasController.startPresentation()) {
-        new Notice("请先添加至少一个演示节点");
+        new Notice(t("请先添加至少一个演示节点", "Add at least one presentation node first"));
       }
     });
 
@@ -6613,7 +6624,7 @@ class CrispMindPresentationModal extends Modal {
     if (!this.steps.length) {
       this.listEl.createDiv({
         cls: "crisp-mind-presentation-empty",
-        text: "先在画布上选中节点，再添加为演示步骤。"
+        text: t("先在画布上选中节点，再添加为演示步骤。", "Select a node on the canvas, then add it as a step.")
       });
       return;
     }
@@ -6630,7 +6641,7 @@ class CrispMindPresentationModal extends Modal {
       });
       const note = body.createEl("textarea", {
         cls: "crisp-mind-presentation-note",
-        attr: { placeholder: "讲解备注（仅编排界面可见）", "aria-label": `第 ${index + 1} 步备注` }
+        attr: { placeholder: t("讲解备注（仅编排界面可见）", "Speaker note (visible only in this editor)"), "aria-label": t(`第 ${index + 1} 步备注`, `Step ${index + 1} note`) }
       });
       note.value = step.note || "";
       note.addEventListener("change", () => {
@@ -6651,9 +6662,9 @@ class CrispMindPresentationModal extends Modal {
           this.render();
         });
       };
-      move(-1, "arrow-up", "上移", index === 0);
-      move(1, "arrow-down", "下移", index === this.steps.length - 1);
-      const remove = controls.createEl("button", { cls: "crisp-mind-presentation-control is-danger", attr: { "aria-label": "移除步骤", title: "移除步骤" } });
+      move(-1, "arrow-up", t("上移", "Move up"), index === 0);
+      move(1, "arrow-down", t("下移", "Move down"), index === this.steps.length - 1);
+      const remove = controls.createEl("button", { cls: "crisp-mind-presentation-control is-danger", attr: { "aria-label": t("移除步骤", "Remove step"), title: t("移除步骤", "Remove step") } });
       setIcon(remove, "x");
       remove.addEventListener("click", () => {
         this.steps.splice(index, 1);
@@ -6685,11 +6696,11 @@ class CrispMindPlugin extends Plugin {
     if (raw !== undefined) return;
     const result = await preserveUnreadableData(this.app?.vault?.adapter, `${this.manifest?.dir}/data.json`);
     if (result.state === "preserved") {
-      new Notice(`Crisp Mind 的设置文件无法读取，已备份为 ${result.backupPath.split("/").pop()} 并恢复默认设置。`, 12000);
+      new Notice(t(`Crisp Mind 的设置文件无法读取，已备份为 ${result.backupPath.split("/").pop()} 并恢复默认设置。`, `Crisp Mind could not read its settings file. It was backed up as ${result.backupPath.split("/").pop()} and defaults were restored.`), 12000);
     } else if (result.state === "failed") {
       this.dataWriteBlocked = true;
       console.error("Crisp Mind could not back up unreadable data.json", result.error);
-      new Notice("Crisp Mind 的设置文件无法读取，也无法备份。为保护原文件，本次运行不会保存设置。", 0);
+      new Notice(t("Crisp Mind 的设置文件无法读取，也无法备份。为保护原文件，本次运行不会保存设置。", "Crisp Mind could not read or back up its settings file. To protect the original, settings will not be saved in this session."), 0);
     }
   }
   // Registered sources follow the Page preview setting; by default a preview needs ⌘ / Ctrl.
@@ -6733,19 +6744,19 @@ class CrispMindPlugin extends Plugin {
       this.registerExtensions(["mind"], VIEW_TYPE_CRISP_MIND);
     } catch (e) {}
 
-    this.addRibbonIcon(CRISP_MIND_ICON_ID, "新建 Crisp Mind 思维导图", () => {
+    this.addRibbonIcon(CRISP_MIND_ICON_ID, t("新建 Crisp Mind 思维导图", "Create Crisp Mind mind map"), () => {
       this.createNewMindMap();
     });
 
     this.addCommand({
       id: "create-crisp-mind",
-      name: "新建思维导图 (Create Crisp Mind)",
+      name: t("新建思维导图 (Create Crisp Mind)", "Create mind map"),
       callback: () => this.createNewMindMap()
     });
 
     this.addCommand({
       id: "open-as-crisp-mind",
-      name: "以思维导图视图打开当前大纲笔记",
+      name: t("以思维导图视图打开当前大纲笔记", "Open current outline note as mind map"),
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (file && file.extension === "md") {
@@ -6788,11 +6799,11 @@ class CrispMindPlugin extends Plugin {
     for (const format of ["png", "svg", "pdf"]) {
       this.addCommand({
         id: `export-${format}`,
-        name: `导出当前导图为 ${format.toUpperCase()}（保存到导图所在文件夹）`,
+        name: t(`导出当前导图为 ${format.toUpperCase()}（保存到导图所在文件夹）`, `Export current mind map as ${format.toUpperCase()} (saved next to the map)`),
         checkCallback: (checking) => {
           const view = this.app.workspace.getActiveViewOfType?.(CrispMindEditView);
           if (!view?.canvasController) return false;
-          if (!checking && mindRequire(this, "导出思维导图")) void exportMindToVault(this.app, view, format);
+          if (!checking && mindRequire(this, t("导出思维导图", "Export mind map"))) void exportMindToVault(this.app, view, format);
           return true;
         }
       });
@@ -6800,7 +6811,7 @@ class CrispMindPlugin extends Plugin {
 
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file instanceof TFile && ["md", "mind"].includes(file.extension)) {
-        menu.addItem(item => item.setTitle("用 Crisp Mind 打开").setIcon(CRISP_MIND_ICON_ID).onClick(() => this.openActiveFileAsMindMap(file)));
+        menu.addItem(item => item.setTitle(t("用 Crisp Mind 打开", "Open with Crisp Mind")).setIcon(CRISP_MIND_ICON_ID).onClick(() => this.openActiveFileAsMindMap(file)));
       }
     }));
     this.addSettingTab(new CrispMindSettingTab(this.app, this));
@@ -6816,7 +6827,7 @@ class CrispMindPlugin extends Plugin {
     setting?.openTabById?.(this.manifest.id);
   }
 
-  requireLicense(feature = "此功能") {
+  requireLicense(feature = t("此功能", "This feature")) {
     return mindRequire(this, feature);
   }
 
@@ -6870,23 +6881,23 @@ class CrispMindPlugin extends Plugin {
   }
 
   async createNewMindMap(folderPath = "") {
-    if (!mindRequire(this, "新建思维导图")) return;
-    const fileName = `未命名思维导图 ${new Date().toISOString().slice(0, 10)}.mind.md`;
+    if (!mindRequire(this, t("新建思维导图", "Create mind map"))) return;
+    const fileName = `${t("未命名思维导图", "Untitled mind map")} ${new Date().toISOString().slice(0, 10)}.mind.md`;
     const basePath = folderPath ? `${folderPath}/${fileName}` : fileName;
     let fullPath = basePath, suffix = 2;
     while (this.app.vault.getAbstractFileByPath(fullPath)) fullPath = basePath.replace(/\.mind\.md$/, ` ${suffix++}.mind.md`);
 
     const defaultRoot = {
       id: generateUid(),
-      data: { text: "中心主题" },
+      data: { text: t("中心主题", "Central topic") },
       children: [
-        { id: generateUid(), data: { text: "主要分支 1" }, children: [] },
-        { id: generateUid(), data: { text: "主要分支 2" }, children: [] }
+        { id: generateUid(), data: { text: t("主要分支 1", "Main topic 1") }, children: [] },
+        { id: generateUid(), data: { text: t("主要分支 2", "Main topic 2") }, children: [] }
       ]
     };
 
     const initialDoc = {
-      title: "中心主题",
+      title: t("中心主题", "Central topic"),
       frontmatter: "crisp-mind: true\n",
       data: {
         version: "1.1",
@@ -6939,7 +6950,7 @@ function renderAboutCard(container, pluginName, description, version = "1.2.0") 
 
   const title = doc.createElement("h3");
   title.className = "crisp-mind-about__title";
-  title.textContent = `关于 ${pluginName}`;
+  title.textContent = t(`关于 ${pluginName}`, `About ${pluginName}`);
 
   const copy = doc.createElement("p");
   copy.className = "crisp-mind-about__description";
@@ -6951,10 +6962,10 @@ function renderAboutCard(container, pluginName, description, version = "1.2.0") 
   const byline = doc.createElement("span");
   byline.className = "crisp-mind-about__author";
   const label = doc.createElement("span");
-  label.textContent = "作者：";
+  label.textContent = t("作者：", "Author: ");
   const author = doc.createElement("a");
   author.className = "crisp-mind-about__author-link";
-  author.textContent = "小红书 letschips";
+  author.textContent = t("小红书 letschips", "letschips on Xiaohongshu");
   author.href = "https://xhslink.cn/m/3MwtKu4822b";
   author.target = "_blank";
   author.rel = "noopener noreferrer";
@@ -6962,7 +6973,7 @@ function renderAboutCard(container, pluginName, description, version = "1.2.0") 
 
   const ver = doc.createElement("span");
   ver.className = "crisp-mind-about__version";
-  ver.textContent = `版本：v${version}`;
+  ver.textContent = t(`版本：v${version}`, `Version: v${version}`);
 
   meta.append(byline, ver);
   card.append(title, copy, meta);
@@ -6986,7 +6997,7 @@ class CrispMindSettingTab extends PluginSettingTab {
     logoEl.innerHTML = CRISP_MIND_SVG;
     headerEl.createEl("h2", { text: "Crisp Mind" });
     containerEl.createEl("p", {
-      text: "把思路画清楚",
+      text: t("把思路画清楚", "Draw your thinking clearly"),
       cls: "crisp-mind-settings-subhead"
     });
 
@@ -7029,21 +7040,21 @@ class CrispMindSettingTab extends PluginSettingTab {
 
     // Card 1: 导图偏好
     const prefGroup = createGroup(
-      "导图偏好",
-      "自定义思维导图的布局分支、配色主题与画布交互体验。",
+      t("导图偏好", "Mind map preferences"),
+      t("自定义思维导图的布局分支、配色主题与画布交互体验。", "Customize layout, color theme and canvas interaction."),
       true
     );
 
     new Setting(prefGroup)
-      .setName("默认导图布局")
-      .setDesc("新建思维导图时采用的初始结构分支算法。")
+      .setName(t("默认导图布局", "Default layout"))
+      .setDesc(t("新建思维导图时采用的初始结构分支算法。", "Initial structure used for new mind maps."))
       .addDropdown((dd) => {
-        dd.addOption("logicalStructure", "逻辑结构图 (从左向右)")
-          .addOption("mindMap", "经典思维导图 (双向发散)")
-          .addOption("organizationStructure", "组织架构图 (自顶向下)")
-          .addOption("catalogOrganization", "目录组织图 (大纲树)")
-          .addOption("timeline", "水平时间轴 (Timeline)")
-          .addOption("fishbone", "因果鱼骨图 (Fishbone)")
+        dd.addOption("logicalStructure", t("逻辑结构图 (从左向右)", "Logical structure (left to right)"))
+          .addOption("mindMap", t("经典思维导图 (双向发散)", "Classic mind map (bidirectional)"))
+          .addOption("organizationStructure", t("组织架构图 (自顶向下)", "Org chart (top-down)"))
+          .addOption("catalogOrganization", t("目录组织图 (大纲树)", "Directory tree (outline)"))
+          .addOption("timeline", t("水平时间轴 (Timeline)", "Timeline (horizontal)"))
+          .addOption("fishbone", t("因果鱼骨图 (Fishbone)", "Fishbone (cause and effect)"))
           .setValue(this.plugin.settings.defaultLayout)
           .onChange(async (val) => {
             this.plugin.settings.defaultLayout = val;
@@ -7052,15 +7063,15 @@ class CrispMindSettingTab extends PluginSettingTab {
       });
 
     new Setting(prefGroup)
-      .setName("默认调色盘主题")
-      .setDesc("选择渲染思维导图节点线条的风格配色。默认跟随 Obsidian 当前主题变量。")
+      .setName(t("默认调色盘主题", "Default color palette"))
+      .setDesc(t("选择渲染思维导图节点线条的风格配色。默认跟随 Obsidian 当前主题变量。", "Color style for node lines. By default it follows the current Obsidian theme."))
       .addDropdown((dd) => {
-        dd.addOption("crisp-obsidian", "Crisp Obsidian (100% 同步当前主题变量)")
-          .addOption("crisp-cupertino", "Crisp Cupertino (经典灰蓝冷色)")
-          .addOption("crisp-nord", "Crisp Nord (极光深暗)")
-          .addOption("crisp-mono", "Crisp Mono Editorial (当代编辑单色排版)")
-          .addOption("crisp-amber", "Crisp Amber (温暖羊皮纸)")
-          .addOption("crisp-paper", "Crisp Paper (纸感画布)")
+        dd.addOption("crisp-obsidian", t("Crisp Obsidian (100% 同步当前主题变量)", "Crisp Obsidian (syncs with the current theme)"))
+          .addOption("crisp-cupertino", t("Crisp Cupertino (经典灰蓝冷色)", "Crisp Cupertino (classic cool gray-blue)"))
+          .addOption("crisp-nord", t("Crisp Nord (极光深暗)", "Crisp Nord (aurora dark)"))
+          .addOption("crisp-mono", t("Crisp Mono Editorial (当代编辑单色排版)", "Crisp Mono Editorial (modern monochrome editorial)"))
+          .addOption("crisp-amber", t("Crisp Amber (温暖羊皮纸)", "Crisp Amber (warm parchment)"))
+          .addOption("crisp-paper", t("Crisp Paper (纸感画布)", "Crisp Paper (paper canvas)"))
           .setValue(this.plugin.settings.defaultTheme)
           .onChange(async (val) => {
             this.plugin.settings.defaultTheme = val;
@@ -7069,11 +7080,11 @@ class CrispMindSettingTab extends PluginSettingTab {
       });
 
     new Setting(prefGroup)
-      .setName("悬浮工具栏位置")
-      .setDesc("选择悬浮胶囊工具栏停靠在画布的位置。")
+      .setName(t("悬浮工具栏位置", "Floating toolbar position"))
+      .setDesc(t("选择悬浮胶囊工具栏停靠在画布的位置。", "Where the floating toolbar docks on the canvas."))
       .addDropdown((dd) => {
-        dd.addOption("bottom", "底部居中 (推荐)")
-          .addOption("top", "顶部居中")
+        dd.addOption("bottom", t("底部居中 (推荐)", "Bottom center (recommended)"))
+          .addOption("top", t("顶部居中", "Top center"))
           .setValue(this.plugin.settings.toolbarPosition)
           .onChange(async (val) => {
             this.plugin.settings.toolbarPosition = val;
@@ -7086,8 +7097,8 @@ class CrispMindSettingTab extends PluginSettingTab {
       });
 
     new Setting(prefGroup)
-      .setName("自动安全快照备份")
-      .setDesc("在保存前自动生成历史快照，防止误改并支持一键恢复副本。")
+      .setName(t("自动安全快照备份", "Automatic safety snapshots"))
+      .setDesc(t("在保存前自动生成历史快照，防止误改并支持一键恢复副本。", "Create a history snapshot before saving to guard against mistakes and allow restoring a copy."))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.autoBackup !== false).onChange(async (val) => {
           this.plugin.settings.autoBackup = val;
@@ -7096,8 +7107,8 @@ class CrispMindSettingTab extends PluginSettingTab {
       });
 
     new Setting(prefGroup)
-      .setName("Crisp Pulse 知识脉冲联动")
-      .setDesc("开启后，每一次思维导图结构化构思与编辑均自动计入 Pulse 贡献度分析。")
+      .setName(t("Crisp Pulse 知识脉冲联动", "Crisp Pulse integration"))
+      .setDesc(t("开启后，每一次思维导图结构化构思与编辑均自动计入 Pulse 贡献度分析。", "When on, every mind map editing session counts toward Pulse contribution analytics."))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.enablePulseSync).onChange(async (val) => {
           this.plugin.settings.enablePulseSync = val;
@@ -7107,52 +7118,52 @@ class CrispMindSettingTab extends PluginSettingTab {
 
     // Card 2: 软件授权
     const licenseGroup = createGroup(
-      "软件授权",
-      "本地 Ed25519 签名验证与在线设备校验，支持离线使用；支持 Crisp Suite 系列授权。",
+      t("软件授权", "License"),
+      t("本地 Ed25519 签名验证与在线设备校验，支持离线使用；支持 Crisp Suite 系列授权。", "Local Ed25519 signature check with online device verification; works offline. Crisp Suite licenses are supported."),
       true
     );
 
     const statusSetting = new Setting(licenseGroup)
-      .setName("当前激活状态");
+      .setName(t("当前激活状态", "License status"));
 
-    const status = this.plugin.licenseManager ? this.plugin.licenseManager.getStatus() : { valid: false, reason: "未初始化" };
+    const status = this.plugin.licenseManager ? this.plugin.licenseManager.getStatus() : { valid: false, reason: t("未初始化", "Not initialized") };
     if (status.valid && status.payload) {
-      const owner = status.payload.userName || "Crisp 用户";
+      const owner = status.payload.userName || t("Crisp 用户", "Crisp user");
       const expiry = status.payload.expiresAt
-        ? `，到期时间: ${String(status.payload.expiresAt).split("T")[0]}`
+        ? t(`，到期时间: ${String(status.payload.expiresAt).split("T")[0]}`, `, expires: ${String(status.payload.expiresAt).split("T")[0]}`)
         : "";
-      const verification = status.source === "offline" ? "离线验证" : "在线验证";
-      statusSetting.setDesc(`✅ 已激活（${verification}，授权给: ${owner}${expiry}）`);
+      const verification = status.source === "offline" ? t("离线验证", "offline verification") : t("在线验证", "online verification");
+      statusSetting.setDesc(t(`✅ 已激活（${verification}，授权给: ${owner}${expiry}）`, `✅ Activated (${verification}, licensed to: ${owner}${expiry})`));
     } else if (this.plugin.settings.licenseCode) {
-      statusSetting.setDesc(`❌ 未激活（${status.reason || "授权码无效"}）`);
+      statusSetting.setDesc(t(`❌ 未激活（${status.reason || t("授权码无效", "Invalid license key")}）`, `❌ Not activated (${status.reason || "Invalid license key"})`));
     } else if (lastInheritNote) {
-      statusSetting.setDesc(`🔒 未激活。${lastInheritNote}`);
+      statusSetting.setDesc(t(`🔒 未激活。${lastInheritNote}`, `🔒 Not activated. ${lastInheritNote}`));
     } else {
-      statusSetting.setDesc("🔒 未激活（输入 Crisp 授权码以激活完整功能）");
+      statusSetting.setDesc(t("🔒 未激活（输入 Crisp 授权码以激活完整功能）", "🔒 Not activated (enter a Crisp license key to unlock all features)"));
     }
 
     if (status.valid) {
       statusSetting.addButton((btn) =>
         btn
-          .setButtonText("清除授权")
+          .setButtonText(t("清除授权", "Clear license"))
           .onClick(async () => {
             this.plugin.licenseManager?.clear();
             this.licenseDraft = "";
             await this.plugin.saveSettings();
             this.plugin.refreshLicenseViews();
-            new Notice("Crisp Mind: 已清除当前授权码");
+            new Notice(t("Crisp Mind: 已清除当前授权码", "Crisp Mind: License key cleared"));
             this.display();
           })
       );
     }
 
     new Setting(licenseGroup)
-      .setName("输入授权码")
-      .setDesc("支持 Crisp 系列激活码（全家桶或单款均可）。启动时自动扫描仓库内其他 Crisp 插件，采用其中第一个确实包含 Crisp Mind 权限的授权；单款授权不含 Crisp Mind 时不会被继承。")
+      .setName(t("输入授权码", "Enter license key"))
+      .setDesc(t("支持 Crisp 系列激活码（全家桶或单款均可）。启动时自动扫描仓库内其他 Crisp 插件，采用其中第一个确实包含 Crisp Mind 权限的授权；单款授权不含 Crisp Mind 时不会被继承。", "Supports Crisp license keys (suite or single product). At startup the plugin scans other Crisp plugins in this vault and adopts the first license that includes Crisp Mind; a single-product license without Crisp Mind is not inherited."))
       .addText((text) => {
         text.inputEl.type = "password";
         text
-          .setPlaceholder("粘贴 Crisp 授权码...")
+          .setPlaceholder(t("粘贴 Crisp 授权码...", "Paste Crisp license key..."))
           .setValue(this.licenseDraft || this.plugin.settings.licenseCode || "")
           .onChange((value) => {
             this.licenseDraft = value.trim();
@@ -7160,13 +7171,13 @@ class CrispMindSettingTab extends PluginSettingTab {
       })
       .addButton((btn) => {
         btn
-          .setButtonText(this.isCheckingLicense ? "验证中..." : "激活 / 重新验证")
+          .setButtonText(this.isCheckingLicense ? t("验证中...", "Verifying...") : t("激活 / 重新验证", "Activate / re-verify"))
           .setCta()
           .setDisabled(this.isCheckingLicense)
           .onClick(async () => {
             const codeToVerify = this.licenseDraft || this.plugin.settings.licenseCode;
             if (!codeToVerify) {
-              new Notice("请先输入授权码");
+              new Notice(t("请先输入授权码", "Enter a license key first"));
               return;
             }
             this.isCheckingLicense = true;
@@ -7176,12 +7187,12 @@ class CrispMindSettingTab extends PluginSettingTab {
               await this.plugin.saveSettings();
               if (res && res.valid) {
                 this.plugin.refreshLicenseViews();
-                new Notice(`🎉 Crisp Mind 激活成功！欢迎使用，${res.payload?.userName || "Crisp 用户"}`);
+                new Notice(t(`🎉 Crisp Mind 激活成功！欢迎使用，${res.payload?.userName || "Crisp 用户"}`, `🎉 Crisp Mind activated! Welcome, ${res.payload?.userName || "Crisp user"}`));
               } else {
-                new Notice(`❌ 激活未通过: ${res?.reason || "未知原因"}`);
+                new Notice(t(`❌ 激活未通过: ${res?.reason || "未知原因"}`, `❌ Activation failed: ${res?.reason || "Unknown reason"}`));
               }
             } catch (err) {
-              new Notice(`激活异常: ${err.message}`);
+              new Notice(t(`激活异常: ${err.message}`, `Activation error: ${err.message}`));
             } finally {
               this.isCheckingLicense = false;
               this.display();
@@ -7193,7 +7204,7 @@ class CrispMindSettingTab extends PluginSettingTab {
     renderAboutCard(
       containerEl,
       "Crisp Mind",
-      "专为 Obsidian 与思维创作者打造的本地优先、原生咬合式思维导图系统。支持双向 Markdown 互转、多种图道布局与 Obsidian 双链沉浸跃迁。",
+      t("专为 Obsidian 与思维创作者打造的本地优先、原生咬合式思维导图系统。支持双向 Markdown 互转、多种图道布局与 Obsidian 双链沉浸跃迁。", "A local-first, Obsidian-native mind mapping system for thinkers. Two-way Markdown conversion, multiple layouts, and immersive Obsidian wikilink navigation."),
       this.plugin.manifest?.version || "1.2.0"
     );
   }
