@@ -845,6 +845,184 @@ body.is-translucent .crisp-mind-view.crisp-mind-theme-paper {
   border-color: color-mix(in srgb, var(--text-normal) 14%, transparent);
 }
 
+/* --- Crisp Notebook Canvas: a stack of grid paper on a cloth cover, fixed to the viewport --- */
+.crisp-mind-theme-notebook {
+  --crisp-nb-cover: #3b4640;
+  --crisp-nb-sheet-1: #e9e5da;
+  --crisp-nb-sheet-2: #dfdacb;
+  --crisp-nb-sheet-3: #cdc7b6;
+  --crisp-nb-edge: rgba(37, 36, 31, 0.34);
+  --crisp-nb-frame: rgba(120, 106, 84, 0.36);
+  --crisp-nb-fold-under: #d6d0bf;
+  --crisp-nb-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Cpath d='M0 .5H20M.5 0V20' stroke='%23877962' stroke-opacity='.31' stroke-width='.85' stroke-dasharray='1.05 2.28'/%3E%3C/svg%3E");
+  --crisp-nb-flap: linear-gradient(315deg, #cbc5b3 0%, #e6e2d6 32%, #f9f7f0 70%, #fefdfa 100%);
+  --crisp-nb-fold: clamp(28px, 3vw, 48px);
+  --crisp-nb-top: 16px;
+  --crisp-nb-right: 22px;
+  --crisp-nb-bottom: 26px;
+  --crisp-nb-left: 16px;
+  --crisp-nb-margin: clamp(16px, 1.6vw, 26px);
+  /* Where the ruled frame starts: overlays line up with it instead of the cover edge. */
+  --crisp-nb-inset-top: calc(var(--crisp-nb-top) + var(--crisp-nb-margin));
+  --crisp-nb-inset-right: calc(var(--crisp-nb-right) + var(--crisp-nb-margin));
+  --crisp-nb-inset-bottom: calc(var(--crisp-nb-bottom) + var(--crisp-nb-margin));
+  --crisp-nb-inset-left: calc(var(--crisp-nb-left) + var(--crisp-nb-margin));
+  background-color: var(--crisp-nb-cover) !important;
+}
+
+body.is-translucent .crisp-mind-view.crisp-mind-theme-notebook {
+  background-color: var(--crisp-nb-cover) !important;
+}
+
+body.theme-dark .crisp-mind-theme-notebook {
+  --crisp-nb-cover: #171a17;
+  --crisp-nb-sheet-1: #303029;
+  --crisp-nb-sheet-2: #2a2a24;
+  --crisp-nb-sheet-3: #23231e;
+  --crisp-nb-edge: rgba(0, 0, 0, 0.6);
+  --crisp-nb-frame: rgba(236, 226, 204, 0.2);
+  --crisp-nb-fold-under: #1f1f1b;
+  --crisp-nb-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Cpath d='M0 .5H20M.5 0V20' stroke='%23ece2cc' stroke-opacity='.2' stroke-width='.85' stroke-dasharray='1.05 2.28'/%3E%3C/svg%3E");
+  --crisp-nb-flap: linear-gradient(315deg, #2c2c26 0%, #36362f 34%, #44443a 72%, #4b4b41 100%);
+}
+
+.crisp-mind-embed-stage.crisp-mind-theme-notebook {
+  --crisp-nb-top: 6px;
+  --crisp-nb-right: 10px;
+  --crisp-nb-bottom: 12px;
+  --crisp-nb-left: 6px;
+  --crisp-nb-margin: 10px;
+  --crisp-nb-fold: 24px;
+}
+
+@media (max-width: 600px) {
+  .crisp-mind-theme-notebook {
+    --crisp-nb-top: 8px;
+    --crisp-nb-right: 12px;
+    --crisp-nb-bottom: 14px;
+    --crisp-nb-left: 8px;
+    --crisp-nb-margin: 10px;
+    --crisp-nb-fold: 26px;
+  }
+}
+
+.crisp-mind-theme-notebook::before,
+.crisp-mind-theme-notebook::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+/* The top sheet paints before the SVG. Its border is the plain page margin, the inset line is the
+   ruled frame, and offset shadows are the sheets beneath it. */
+.crisp-mind-theme-notebook::before {
+  top: var(--crisp-nb-top);
+  right: var(--crisp-nb-right);
+  bottom: var(--crisp-nb-bottom);
+  left: var(--crisp-nb-left);
+  box-sizing: border-box;
+  border: var(--crisp-nb-margin) solid var(--crisp-mind-paper-bg, #f2eee3);
+  border-radius: 7px;
+  background: var(--crisp-nb-grid) padding-box, var(--crisp-mind-paper-bg, #f2eee3);
+  box-shadow:
+    inset 0 0 0 1px var(--crisp-nb-frame),
+    0 0 0 0.5px var(--crisp-nb-edge),
+    0 1px 2px var(--crisp-nb-edge),
+    2px 3px 0 var(--crisp-nb-sheet-1),
+    2px 3.5px 0 0.5px var(--crisp-nb-edge),
+    4px 6px 0 var(--crisp-nb-sheet-2),
+    4px 6.5px 0 0.5px var(--crisp-nb-edge),
+    6px 9px 0 var(--crisp-nb-sheet-3),
+    6px 9.5px 1px 0.5px var(--crisp-nb-edge),
+    6px 12px 14px rgba(0, 0, 0, 0.18);
+}
+
+/* Bottom-right dog-ear: the flap folds inward; the sheet below shows in the uncovered triangle.
+   The box's top and left edges are the flap's edges, so a plain box-shadow lifts it off the page. */
+.crisp-mind-theme-notebook::after {
+  right: var(--crisp-nb-right);
+  bottom: var(--crisp-nb-bottom);
+  width: var(--crisp-nb-fold);
+  aspect-ratio: 1;
+  border-bottom-right-radius: 7px;
+  background:
+    linear-gradient(315deg, var(--crisp-nb-fold-under) 0 50%, transparent 50%),
+    linear-gradient(315deg, transparent 47%, var(--crisp-nb-edge) 50%, transparent 55%),
+    var(--crisp-nb-flap);
+  box-shadow: -2px -2px 5px -2px rgba(0, 0, 0, 0.22);
+}
+
+/* The map is drawn on the page: branches that run past it slide under the edge instead of onto the cover. */
+.crisp-mind-theme-notebook > .crisp-mind-canvas {
+  clip-path: inset(var(--crisp-nb-top) var(--crisp-nb-right) var(--crisp-nb-bottom) var(--crisp-nb-left) round 7px);
+}
+
+/* Overlays sit inside the ruled frame, not on the cover or the page margin. */
+.crisp-mind-theme-notebook .crisp-mind-save-status {
+  top: calc(var(--crisp-nb-inset-top) + 8px);
+  left: calc(var(--crisp-nb-inset-left) + 10px);
+  right: calc(var(--crisp-nb-inset-right) + 10px);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.crisp-mind-theme-notebook .crisp-mind-save-status.is-error {
+  font-family: var(--font-interface);
+  font-size: 12px;
+  letter-spacing: normal;
+}
+
+.crisp-mind-theme-notebook .crisp-mind-hint {
+  bottom: calc(var(--crisp-nb-inset-bottom) + 4px);
+}
+
+.crisp-mind-theme-notebook .crisp-mind-floating-toolbar {
+  bottom: calc(var(--crisp-nb-inset-bottom) + 14px);
+  max-width: calc(100% - var(--crisp-nb-inset-left) - var(--crisp-nb-inset-right) - 16px);
+}
+
+.crisp-mind-theme-notebook .crisp-mind-branch-bar {
+  top: calc(var(--crisp-nb-inset-top) + 6px);
+}
+
+.crisp-mind-theme-notebook .crisp-mind-floating-toolbar.toolbar-top {
+  top: calc(var(--crisp-nb-inset-top) + 14px);
+  bottom: auto;
+}
+
+.crisp-mind-view.crisp-mind-theme-notebook:has(.crisp-mind-floating-toolbar.toolbar-top) .crisp-mind-branch-bar {
+  top: auto;
+  bottom: calc(var(--crisp-nb-inset-bottom) + 14px);
+}
+
+.crisp-mind-theme-notebook .crisp-mind-outline-panel {
+  top: calc(var(--crisp-nb-inset-top) + 36px);
+  left: calc(var(--crisp-nb-inset-left) + 8px);
+}
+
+.crisp-mind-theme-notebook .crisp-mind-inspector {
+  top: calc(var(--crisp-nb-inset-top) + 36px);
+  right: calc(var(--crisp-nb-inset-right) + 8px);
+}
+
+@media (max-width: 700px) {
+  .crisp-mind-theme-notebook .crisp-mind-outline-panel,
+  .crisp-mind-theme-notebook .crisp-mind-inspector {
+    width: calc(100% - var(--crisp-nb-inset-left) - var(--crisp-nb-inset-right) - 16px);
+  }
+}
+
+.crisp-mind-view.crisp-mind-theme-notebook .crisp-mind-floating-toolbar {
+  background: color-mix(in srgb, var(--crisp-mind-paper-bg, var(--background-primary)) 94%, transparent);
+  border-color: color-mix(in srgb, var(--text-normal) 16%, transparent);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+
+body.theme-dark .crisp-mind-view.crisp-mind-theme-notebook .crisp-mind-floating-toolbar {
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3);
+}
+
 .crisp-mind-canvas .crisp-mind-node {
   transition: opacity 140ms ease-out;
 }
