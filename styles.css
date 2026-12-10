@@ -870,6 +870,15 @@ body.is-translucent .crisp-mind-view.crisp-mind-theme-paper {
   background-color: var(--crisp-nb-cover) !important;
 }
 
+/* Navy edition: same paper, different cloth. */
+.crisp-mind-theme-notebook.crisp-mind-notebook-navy {
+  --crisp-nb-cover: #2a3b90;
+}
+
+body.theme-dark .crisp-mind-theme-notebook.crisp-mind-notebook-navy {
+  --crisp-nb-cover: #182648;
+}
+
 body.is-translucent .crisp-mind-view.crisp-mind-theme-notebook {
   background-color: var(--crisp-nb-cover) !important;
 }
