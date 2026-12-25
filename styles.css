@@ -805,9 +805,6 @@ body.is-translucent .crisp-mind-view {
   .crisp-mind-floating-toolbar {
     max-width: calc(100% - 16px);
   }
-  .crisp-mind-hint {
-    font-size: 10px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1764,7 +1761,7 @@ body .modal:has(> .crisp-mind-export-modal) > .modal-header:has(.modal-title:emp
   border-radius: 50%;
   background: var(--interactive-accent);
   color: var(--text-on-accent);
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   margin-top: 1px;
 }
