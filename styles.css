@@ -34,6 +34,37 @@ body.is-translucent .crisp-mind-view {
   cursor: grabbing;
 }
 
+.crisp-mind-theme-signal > .crisp-mind-canvas {
+  background-color: #0c202a;
+  background-image: radial-gradient(circle, #729eb32b 1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+
+.crisp-mind-freeform .crisp-mind-node {
+  touch-action: none;
+}
+
+.crisp-mind-view.is-dragging-card,
+.crisp-mind-view.is-dragging-card .crisp-mind-node {
+  cursor: grabbing !important;
+}
+
+.crisp-mind-drag-guide {
+  fill: none;
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.crisp-mind-freeform .crisp-mind-node:not(:hover):not(.is-selected) .crisp-mind-collapse:not([aria-expanded="false"]) {
+  opacity: 0.25;
+}
+
+.crisp-mind-theme-signal .crisp-mind-node > rect[data-node-shape] {
+  filter: drop-shadow(0 2px 5px #030e1777) !important;
+}
+
 .crisp-mind-canvas svg {
   display: block;
   overflow: visible;
@@ -1825,7 +1856,7 @@ body .modal:has(> .crisp-mind-export-modal) > .modal-header:has(.modal-title:emp
   font-size: 12px;
 }
 
-.crisp-mind-inspector-field > :is(select, input[type="range"]) {
+.crisp-mind-inspector-field > :is(select, input[type="range"], input[type="text"]) {
   width: 100%;
   min-height: 32px;
   margin: 0;

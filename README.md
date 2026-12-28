@@ -15,14 +15,15 @@ Part of the **Crisp Series** for Obsidian by [letschips](https://github.com/lets
 ## ✨ Features / 核心特性
 
 - 🧠 **Obsidian-Native Editorial Aesthetic**: 100% 同步 Obsidian 系统与主题 CSS 变量（明暗自适应、重绘保护），拒绝厚重外来前端框架依赖，零运行时依赖。
-- 📐 **6 Multi-Dimensional Layouts**:
+- 📐 **7 Multi-Dimensional Layouts**:
   - **逻辑结构图 (Logical Structure)**: 经典左右单向与双向结构推演。
   - **思维导图 (Mind Map)**: 核心主题居中，分支智能双向辐射。
   - **组织结构图 (Organization Structure)**: 自顶向下树状分层结构。
   - **目录组织图 (Catalog Organization)**: 纵向大纲缩进层级。
   - **时间轴 (Timeline)**: 里程碑节点上下交替错落，直观呈现阶段规划与演进历史。
   - **鱼骨图 / 因果图 (Fishbone / Ishikawa)**: 工业级根因分析图，斜骨与支骨按标签高度留出间距，自带鱼头指示。
-- 🎨 **7 Crisp Curated Palettes**: 内置 `Crisp Obsidian`（跟随当前主题）、`Crisp Cupertino`（灰蓝）、`Crisp Mono Editorial`（当代编辑排版）、`Crisp Nord`（极光深暗）、`Crisp Amber Warm`（羊皮纸暖色）、`Crisp Paper`（纸感画布）、`Crisp Notebook`（方格笔记本，墨绿 / 藏青两款封面）。
+  - **自由画布 (Freeform)**: 卡片随意摆放，层级不变；`Shift` 拖动整支，靠近其他卡片自动对齐（按住 `⌘ / Ctrl` 不吸附）。
+- 🎨 **8 Crisp Curated Palettes**: 内置 `Crisp Obsidian`（跟随当前主题）、`Crisp Cupertino`（灰蓝）、`Crisp Mono Editorial`（当代编辑排版）、`Crisp Nord`（极光深暗）、`Crisp Amber Warm`（羊皮纸暖色）、`Crisp Paper`（纸感画布）、`Crisp Notebook`（方格笔记本，墨绿 / 藏青两款封面）、`Crisp Signal`（信号夜幕，深色点阵）。
 - 🌈 **Branch Colors & Tapered Lines**: 根分支按当前配色获得稳定区分色，后代延续同一色相并逐层柔化；连接线从父节点向子节点收窄，屏幕与 SVG / PNG / PDF 导出使用相同渲染。
 - ✅ **Task Progress**: `[ ]` / `[x]` 节点待办继续写入 Markdown；父节点折叠控件外圈汇总所有后代待办完成度，折叠时仍可查看，并提供辅助标签读数。
 - 🔎 **Node Search & Branch Focus**: 按文字搜索节点并显示所属路径；聚焦某个分支时可以只查看相关结构，不影响原始折叠状态，并可从顶部快速返回全图。
